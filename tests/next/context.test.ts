@@ -37,6 +37,30 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+describe('recovering from edits without a restart', () => {
+  it('a failed load is retried once the file is fixed', async () => {
+    await writeFiles({ 'mock/api/user/schema.json': '{ broken' });
+    await expect(getMockContext(dir)).rejects.toThrow();
+    await writeFiles(validProject);
+    expect(Object.keys((await getMockContext(dir)).ctx.schemas)).toContain('user');
+  });
+
+  it.each([
+    ['CommonJS', 'module.exports = '],
+    ['ESM', 'export default '],
+  ])('an edited %s mock.config.js is re-read', async (kind, prefix) => {
+    await writeFiles({
+      ...validProject,
+      'package.json': JSON.stringify(kind === 'ESM' ? { type: 'module' } : {}),
+      'mock.config.js': `${prefix}{ baseUrl: '/one' };`,
+    });
+    expect((await createMockContext(dir)).baseUrl).toBe('/one');
+    await new Promise((r) => setTimeout(r, 20)); // a different mtime
+    await writeFiles({ 'mock.config.js': `${prefix}{ baseUrl: '/two' };` });
+    expect((await createMockContext(dir)).baseUrl).toBe('/two');
+  });
+});
+
 describe('createMockContext', () => {
   it('loads schemas and already has generated data on the very first call (no separate "generate" step needed)', async () => {
     await writeFiles(validProject);

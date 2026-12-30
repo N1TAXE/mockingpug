@@ -1,3 +1,4 @@
+import { RequestError } from '../core/index.js';
 import { errorResponse } from '../query/index.js';
 
 /**
@@ -37,14 +38,40 @@ function withoutHeaders(headers: Headers, drop: readonly string[]): Headers {
 // otherwise, since 204/205/304 are defined as always having a null body.
 const NULL_BODY_STATUSES = new Set([204, 205, 304]);
 
+/**
+ * The catch-all's segments, percent-encoded as they were in the request.
+ * Next may hand `params` over already decoded, and then `a%2Fb` can't be told
+ * from two segments, so each one is taken from the URL itself when it's there.
+ */
+export function encodedSegments(request: Request, segments: readonly string[]): string[] {
+  const raw = new URL(request.url).pathname.split('/').filter(Boolean).slice(-segments.length);
+  return segments.map((segment, i) => {
+    const candidate = raw[i];
+    if (candidate === undefined) return encodeURIComponent(segment);
+    if (candidate === segment) return candidate;
+    try {
+      if (decodeURIComponent(candidate) === segment) return candidate;
+    } catch {
+      /* not an encoded form of this segment */
+    }
+    return encodeURIComponent(segment);
+  });
+}
+
 export async function forwardToTarget(request: Request, target: string, segments: readonly string[]): Promise<Response> {
   const { search } = new URL(request.url);
-  const targetUrl = `${target}/${segments.join('/')}${search}`;
+  // `encodeURIComponent('..')` is still `..`, which fetch() would resolve above `target`'s own path.
+  if (segments.some((s) => /^(?:\.|%2e){1,2}$/i.test(s))) {
+    return errorResponse(new RequestError('MP-REQ-001', 'path segments "." and ".." cannot be forwarded', 400));
+  }
+  const targetUrl = `${target}/${encodedSegments(request, segments).join('/')}${search}`;
   const hasBody = request.method !== 'GET' && request.method !== 'HEAD' && request.body !== null;
 
   try {
     const upstream = await fetch(targetUrl, {
       method: request.method,
+      // The client should see the backend's redirect, not its result as a 200.
+      redirect: 'manual',
       headers: withoutHeaders(request.headers, HOP_BY_HOP_REQUEST_HEADERS),
       body: hasBody ? await request.arrayBuffer() : undefined,
     });

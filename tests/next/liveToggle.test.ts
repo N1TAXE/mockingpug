@@ -35,6 +35,12 @@ describe('createLiveToggleMiddleware', () => {
     expect(rewriteTarget).toBe('https://real.example.com/user/1?verbose=1');
   });
 
+  it('does not treat a longer first segment as baseUrl', () => {
+    const middleware = createLiveToggleMiddleware({ target: 'https://real.example.com' });
+    const res = middleware(requestWithCookie('http://localhost/apifoo', `${DEFAULT_LIVE_TOGGLE_COOKIE}=real`));
+    expect(res.headers.get('x-middleware-next')).toBe('1');
+  });
+
   it('respects a custom baseUrl and cookieName', async () => {
     const middleware = createLiveToggleMiddleware({
       target: 'https://real.example.com',

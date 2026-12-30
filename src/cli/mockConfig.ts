@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
+import Module from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ConfigError } from '../core';
@@ -269,7 +270,11 @@ export async function loadConfig(projectDir: string): Promise<MockConfig> {
 
   let userConfig: unknown;
   try {
-    const mod = await importConfigModule(pathToFileURL(configPath).href);
+    // Node caches modules for the life of the process: without this a running
+    // dev server never sees an edit. The version in the URL reloads an ESM
+    // config, dropping the require-cache entry reloads a `module.exports` one.
+    delete (Module as unknown as { _cache?: Record<string, unknown> })._cache?.[configPath];
+    const mod = await importConfigModule(`${pathToFileURL(configPath).href}?v=${statSync(configPath).mtimeMs}`);
     userConfig = mod.default;
   } catch (error) {
     throw new ConfigError('MP-CONFIG-007', 'failed to load mock.config.js', {

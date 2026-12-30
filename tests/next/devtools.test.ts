@@ -41,6 +41,24 @@ describe('devtools sub-API (`{baseUrl}/__mockingpug/*`)', () => {
     vi.unstubAllGlobals();
   });
 
+  it('rejects writes from another origin, but not from the panel, a proxy or curl', async () => {
+    const ctx = await makeContext(5);
+    const handlers = createNextHandlers(ctx);
+    const send = async (headers: Record<string, string>) =>
+      (
+        await handlers.POST(
+          new Request('http://localhost:3000/api/__mockingpug/snapshot', { method: 'POST', headers, body: '{}' }),
+          plainParams(['__mockingpug', 'snapshot']),
+        )
+      ).status;
+
+    expect(await send({ origin: 'https://evil.example' })).toBe(403);
+    expect(await send({ origin: 'null' })).toBe(403);
+    expect(await send({ origin: 'http://localhost:3000' })).toBe(200);
+    expect(await send({ origin: 'https://my.tunnel.dev', 'x-forwarded-host': 'my.tunnel.dev' })).toBe(200);
+    expect(await send({})).toBe(200);
+  });
+
   it('GET __mockingpug lists entity counts, the current runtime config, and docsEnabled (default true)', async () => {
     const ctx = await makeContext(5);
     const handlers = createNextHandlers(ctx);

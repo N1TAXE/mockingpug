@@ -107,7 +107,15 @@ export function getMockContext(projectDir: string): Promise<MockContext> {
   if (!cached) {
     cached = createMockContext(projectDir);
     contextCache.set(projectDir, cached);
-    cached.then((result) => watchForChanges(projectDir, result)).catch(() => {});
+    const attempt = cached;
+    attempt.then(
+      (result) => watchForChanges(projectDir, result),
+      // Don't remember a failure: the next request retries, so fixing the
+      // broken file is enough and the dev server needn't be restarted.
+      () => {
+        if (contextCache.get(projectDir) === attempt) contextCache.delete(projectDir);
+      },
+    );
   }
   return cached;
 }

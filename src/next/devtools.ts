@@ -48,6 +48,26 @@ function baseUrlFromRequest(request: Request): string {
 }
 
 /**
+ * True for a write sent by a page of another site. Any open website can POST
+ * `text/plain` to localhost without a CORS preflight, and would otherwise be
+ * able to reset or replace the mocks. Browsers always send `Origin` on such a
+ * request; curl and scripts don't, and are let through.
+ */
+function isCrossOriginWrite(request: Request): boolean {
+  const origin = request.headers.get('origin');
+  if (request.method === 'GET' || origin === null) return false;
+  let originHost: string;
+  try {
+    originHost = new URL(origin).host;
+  } catch {
+    return true; // "null": a sandboxed frame or a file
+  }
+  // Behind a dev proxy or tunnel `request.url` can carry the inner host, so accept what the client addressed too.
+  const own = [new URL(request.url).host, request.headers.get('host'), request.headers.get('x-forwarded-host')];
+  return !own.includes(originHost);
+}
+
+/**
  * Server-side counterpart to `mockingpug/react`'s `useMockContext()` for the
  * Next.js transport, where there's no client-side store to read directly.
  * This is what `<MockDevtools>` from `mockingpug/next` talks to over
@@ -76,6 +96,10 @@ export async function handleDevtoolsRequest(
   ctx: QueryContext,
 ): Promise<Response> {
   const [action, entity, id] = segments;
+
+  if (isCrossOriginWrite(request)) {
+    return jsonResponse({ error: { message: 'cross-origin devtools request rejected' } }, { status: 403 });
+  }
 
   if (!action && method === 'GET') {
     return jsonResponse({

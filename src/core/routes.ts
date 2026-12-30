@@ -138,9 +138,19 @@ function segmentsOf(path: string): string[] {
   return path.split('/').filter((s) => s.length > 0);
 }
 
+/** `baseUrl` may be absolute (`https://api.example.com/v1`, needed on React Native): only its path takes part in matching. */
 function stripBase(pathname: string, baseUrl: string): string {
-  const base = baseUrl.replace(/\/+$/, '');
-  return base && pathname.startsWith(base) ? pathname.slice(base.length) : pathname;
+  const base = baseUrl.replace(/^(?:[a-z][a-z\d+.-]*:)?\/\/[^/]*/i, '').replace(/\/+$/, '');
+  return base && (pathname === base || pathname.startsWith(`${base}/`)) ? pathname.slice(base.length) : pathname;
+}
+
+/** A stray `%` isn't a valid escape: take the segment as written, like most servers do, instead of throwing. */
+function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
 }
 
 /** Every concrete (method, path) a route answers. A `resource` fans out to its CRUD set. */
@@ -171,7 +181,7 @@ function tryMatch(matcher: RouteMatcher, reqSegments: string[]): { params: Recor
   for (let i = 0; i < matcher.segments.length; i++) {
     const seg = matcher.segments[i]!;
     if (seg.startsWith(':')) {
-      params[seg.slice(1)] = decodeURIComponent(reqSegments[i]!);
+      params[seg.slice(1)] = decodeSegment(reqSegments[i]!);
       paramCount++;
     } else if (seg !== reqSegments[i]) {
       return undefined;

@@ -37,14 +37,15 @@ export interface CreateLiveToggleMiddlewareOptions {
 export function createLiveToggleMiddleware(
   options: CreateLiveToggleMiddlewareOptions,
 ): (request: NextRequest) => NextResponse {
-  const { baseUrl = '/api', target, cookieName = DEFAULT_LIVE_TOGGLE_COOKIE } = options;
+  const { target, cookieName = DEFAULT_LIVE_TOGGLE_COOKIE } = options;
+  const base = (options.baseUrl ?? '/api').replace(/\/+$/, '');
 
   return (request: NextRequest): NextResponse => {
     const { pathname, search } = request.nextUrl;
     const isLive = request.cookies.get(cookieName)?.value === LIVE_TOGGLE_COOKIE_VALUE;
-    if (!isLive || !pathname.startsWith(baseUrl)) {
+    if (!isLive || !(pathname === base || pathname.startsWith(`${base}/`))) {
       return NextResponse.next();
     }
-    return NextResponse.rewrite(new URL(`${target}${pathname.slice(baseUrl.length)}${search}`));
+    return NextResponse.rewrite(new URL(`${target}${pathname.slice(base.length)}${search}`));
   };
 }

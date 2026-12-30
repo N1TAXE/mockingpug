@@ -25,6 +25,27 @@ describe('matchRoute — resource expansion (R5)', () => {
   });
 });
 
+describe('matchRoute — base URL and encoding', () => {
+  const routes: Route[] = [defaultResourceRoute('user')];
+
+  it.each(['http://x/api', 'https://api.example.com/api/', '//x/api'])('uses only the path of an absolute baseUrl (%s)', (base) => {
+    expect(matchRoute('GET', '/api/user/5', routes, base)).toMatchObject({ params: { id: '5' } });
+  });
+
+  it('an absolute baseUrl without a path still works', () => {
+    expect(matchRoute('GET', '/user/5', routes, 'https://api.example.com')).toMatchObject({ params: { id: '5' } });
+  });
+
+  it('strips the base only at a segment boundary', () => {
+    expect(matchRoute('GET', '/apiuser', routes)).toBeUndefined();
+  });
+
+  it('decodes params and survives a stray %', () => {
+    expect(matchRoute('GET', '/api/user/a%2Fb', routes)).toMatchObject({ params: { id: 'a/b' } });
+    expect(matchRoute('GET', '/api/user/100%', routes)).toMatchObject({ params: { id: '100%' } });
+  });
+});
+
 describe('matchRoute — specificity and custom routes', () => {
   const routes: Route[] = [
     defaultResourceRoute('orders'), // /orders, /orders/:id

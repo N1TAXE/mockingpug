@@ -2,7 +2,7 @@ import { defaultRoutes, matchRoute, routeEntity, RequestError, type Route } from
 import { errorResponse, recordRequest, serveRoute, type QueryContext } from '../query/index.js';
 import { getMockContext } from './context.js';
 import { DEVTOOLS_SEGMENT, handleDevtoolsRequest } from './devtools.js';
-import { forwardToTarget } from './forward.js';
+import { encodedSegments, forwardToTarget } from './forward.js';
 
 /**
  * Matches both the App Router's pre-15 shape (`params` as a plain object)
@@ -92,7 +92,8 @@ export function createNextHandlers(ctx: QueryContext): NextRouteHandlers {
 
     // Segments are relative to the catch-all mount, so match against them with
     // no base to strip — mount-point agnostic (works under `/api`, `/v1`, …).
-    const pathname = '/' + segments.join('/');
+    // `matchRoute` decodes params itself, so it needs the encoded form.
+    const pathname = '/' + encodedSegments(request, segments).join('/');
     const match = matchRoute(request.method, pathname, routes, '');
     if (!match) return notFound(new URL(request.url).pathname);
 
