@@ -74,9 +74,9 @@ function openPanel() {
   fireEvent.click(screen.getByRole('button', { name: 'Open mockingpug devtools' }));
 }
 
-/** Entity counts load asynchronously on open, so wait for the nav row's count before navigating. */
+/** Entity counts load asynchronously on open, so wait for them: until then the nav row says (0) and the list is empty. */
 async function openList() {
-  await waitFor(() => expect(screen.getByRole('button', { name: /Mock Data \(\d+\)/ })).toBeTruthy());
+  await waitFor(() => expect(screen.getByRole('button', { name: /Mock Data \([1-9]\d*\)/ })).toBeTruthy());
   fireEvent.click(screen.getByRole('button', { name: /Mock Data/ }));
 }
 
