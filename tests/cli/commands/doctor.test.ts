@@ -287,10 +287,32 @@ describe('doctor', () => {
       expect(result.warnings.some((w) => w.includes('mockingpug/dist/react'))).toBe(true);
     });
 
-    it('does not crash when the build directory does not exist', async () => {
+    it.each([
+      ['a missing directory', 'does-not-exist', 'could not read'],
+      ['a directory with no build files', 'build-empty', 'nothing was checked'],
+      ['no value', '', 'needs the build output directory'],
+    ])('fails on %s: a gate that checked nothing must not pass', async (_name, sub, message) => {
       await writeFiles(validProject);
-      const result = await doctor(dir, { assertProdSafe: join(dir, 'does-not-exist') });
-      expect(result.ok).toBe(true);
+      await mkdir(join(dir, 'build-empty'), { recursive: true });
+      await writeFile(join(dir, 'build-empty', 'logo.png'), 'x', 'utf-8');
+
+      const result = await doctor(dir, { assertProdSafe: sub && join(dir, sub) });
+      expect(result.ok).toBe(false);
+      expect(result.warnings.join()).toContain(message);
+    });
+
+    it('also runs with --json', async () => {
+      await writeFiles(validProject);
+      const buildDir = join(dir, 'build-leaky-json');
+      await mkdir(buildDir, { recursive: true });
+      await writeFile(join(buildDir, 'mockServiceWorker.js'), '/* msw */', 'utf-8');
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+      const result = await doctor(dir, { json: true, assertProdSafe: buildDir });
+      const issues = JSON.parse(String(log.mock.calls[0]![0]));
+      log.mockRestore();
+      expect(result.ok).toBe(false);
+      expect(issues).toEqual([expect.objectContaining({ code: 'MP-PROD-001' })]);
     });
   });
 

@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { ConfigError } from '../../core/index.js';
 
 /** Default cloud host; overridable for self-host / staging via `MOCKINGPUG_URL`. */
 const DEFAULT_URL = 'https://app.mockingpug.com';
@@ -59,12 +60,29 @@ export async function resolveToken(): Promise<string | undefined> {
   return (await readAuthConfig())?.token;
 }
 
+/**
+ * The link file is committed, so its id comes from whoever wrote the repo and
+ * ends up in URLs. Cloud ids are `proj_<slug>`: latin letters, digits, `-`, `_`.
+ */
+function assertProjectId(projectId: unknown, file: string): void {
+  if (typeof projectId === 'string' && /^[A-Za-z0-9_-]+$/.test(projectId)) return;
+  throw new ConfigError('MP-CONFIG-023', `invalid cloud project id ${JSON.stringify(projectId)}`, {
+    location: { file, path: 'projectId' },
+    hint: 'only letters, digits, "_" and "-" are allowed; delete the file and run "mockingpug link <projectId>" again',
+  });
+}
+
 export async function readLinkFile(projectDir: string): Promise<LinkFile | undefined> {
-  return readJson<LinkFile>(linkFilePath(projectDir));
+  const path = linkFilePath(projectDir);
+  const link = await readJson<LinkFile | null>(path);
+  if (!link) return undefined;
+  assertProjectId(link.projectId, path);
+  return link;
 }
 
 export async function writeLinkFile(projectDir: string, link: LinkFile): Promise<void> {
   const path = linkFilePath(projectDir);
+  assertProjectId(link.projectId, path);
   await mkdir(dirname(path), { recursive: true });
   await writeFile(path, `${JSON.stringify(link, null, 2)}\n`, 'utf-8');
 }

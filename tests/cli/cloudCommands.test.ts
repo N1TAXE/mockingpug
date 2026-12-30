@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -251,6 +251,18 @@ describe('pull (1:1 mirror, tables/ + routes/ + data/)', () => {
     expect(forced.ok).toBe(true);
     await expect(readFile(join(dir, 'mock', 'tables', 'ghost.json'), 'utf-8')).rejects.toThrow(); // removed
     expect(await readFile(join(dir, 'mock', 'handlers', 'pay.ts'), 'utf-8')).toContain('export default'); // untouched
+  });
+
+  it('keeps a table whose local file differs only in case (Windows/macOS file names ignore case)', async () => {
+    await mkdir(join(dir, 'mock', 'tables'), { recursive: true });
+    await writeFile(join(dir, 'mock', 'tables', 'user.json'), JSON.stringify({ amount: 1, data: { id: 'uuid' } }), 'utf-8');
+    stubFetch(() => new Response(JSON.stringify({ ...PULL_BODY, tables: { User: PULL_BODY.tables.users } }), { status: 200 }));
+
+    expect((await pull(dir, { project: 'proj_x', yes: true })).ok).toBe(true);
+    expect(await readdir(join(dir, 'mock', 'tables'))).toEqual(['User.json']);
+    expect(JSON.parse(await readFile(join(dir, 'mock', 'tables', 'User.json'), 'utf-8')).amount).toBe(10);
+    // and the next pull has nothing to do
+    expect((await pull(dir, { project: 'proj_x' })).messages[1]).toContain('0 file(s) written, 0 removed');
   });
 
   it('removes legacy mock/api schemas when mirroring the new format', async () => {

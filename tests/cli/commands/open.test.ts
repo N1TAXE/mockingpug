@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -42,6 +42,18 @@ describe('mpug open', () => {
       const result = await open(dir, tab, { open: (url) => { opened = url; } });
       expect(result.ok).toBe(true);
       expect(opened).toBe(`https://app.example.com/p/proj_123/${tab}`);
+    }
+  });
+
+  it('refuses a link file whose id is not a cloud id (it comes from the repo)', async () => {
+    await mkdir(join(dir, '.mockingpug'), { recursive: true });
+    for (const projectId of ['x&calc', '../admin', '', 42, undefined]) {
+      await writeFile(join(dir, '.mockingpug', 'project.json'), JSON.stringify({ projectId }), 'utf-8');
+      let called = false;
+      const result = await open(dir, undefined, { open: () => { called = true; } });
+      expect(result.ok).toBe(false);
+      expect(result.messages[0]).toContain('invalid cloud project id');
+      expect(called).toBe(false);
     }
   });
 

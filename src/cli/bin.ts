@@ -50,10 +50,12 @@ Commands:
   generators  Print every DSL generator the parser supports, with syntax + examples
 `;
 
-/** Reads the value following a `--flag <value>` pair out of the raw argv, or undefined if the flag wasn't passed. */
+/** Reads the value following a `--flag <value>` pair out of the raw argv: undefined if the flag wasn't passed, `''` if it has no value (the next argument is another flag). */
 function flagValue(rest: string[], flag: string): string | undefined {
   const index = rest.indexOf(flag);
-  return index === -1 ? undefined : rest[index + 1];
+  if (index === -1) return undefined;
+  const value = rest[index + 1];
+  return value === undefined || value.startsWith('--') ? '' : value;
 }
 
 function printResult(result: CommandResult): void {

@@ -89,6 +89,9 @@ so it's never structurally checked the way generated records are.
   (regardless of `--strict`) when found, meant as a CI gate right after
   your production build step. Best effort: it's a static grep, not a
   guarantee against a minified bundle hiding the reference.
+  A missing directory, a directory with no build files in it, or a missing
+  value also fails: the gate never passes without having checked something.
+  Works together with `--json` (reported as `MP-PROD-001`).
 
 ## 3. `generate`
 

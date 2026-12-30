@@ -30,7 +30,8 @@ export interface DoctorOptions {
    * Greps a production build output directory for markers that mean the mock
    * layer leaked into the prod bundle (Service Worker
    * script, Route Handler chunk, etc.). Always a hard failure when markers are
-   * found, regardless of `strict`.
+   * found, regardless of `strict` — and when nothing could be checked (missing
+   * or empty directory, no value), since a gate that checked nothing must not pass.
    */
   assertProdSafe?: string;
 }
@@ -206,7 +207,7 @@ async function checkHostRouteConflicts(projectDir: string, routes: Route[], base
   return warnings;
 }
 
-const TEXT_FILE_EXTENSIONS = ['.js', '.mjs', '.cjs', '.html', '.map'];
+const TEXT_FILE_EXTENSIONS = ['.js', '.mjs', '.cjs', '.html', '.map', '.bundle', '.jsbundle', '.hbc'];
 
 /**
  * Best-effort static grep over a production build output directory for
@@ -214,15 +215,24 @@ const TEXT_FILE_EXTENSIONS = ['.js', '.mjs', '.cjs', '.html', '.map'];
  * `mockingpug/dist/react|next` chunk) leaked into it. Not a
  * guarantee against a minified/mangled bundle hiding the reference, but
  * catches the common case of the raw file/import path surviving intact.
+ *
+ * Returns every reason the build can't be called safe; empty means it passed.
  */
-async function findProdSafetyLeaks(buildDir: string): Promise<string[]> {
-  const found = new Set<string>();
+async function findProdSafetyProblems(buildDir: string): Promise<string[]> {
+  if (!buildDir) return ['--assert-prod-safe needs the build output directory: --assert-prod-safe <dir>'];
+
+  const problems = new Set<string>();
+  const leak = (marker: string): void => {
+    problems.add(`mock layer leaked into the production build: found "${marker}"`);
+  };
+  let checked = 0;
 
   async function walk(dir: string): Promise<void> {
     let entries;
     try {
       entries = await readdir(dir, { withFileTypes: true });
-    } catch {
+    } catch (error) {
+      problems.add(`--assert-prod-safe could not read ${dir} (${(error as NodeJS.ErrnoException).code})`);
       return;
     }
     for (const entry of entries) {
@@ -232,7 +242,8 @@ async function findProdSafetyLeaks(buildDir: string): Promise<string[]> {
         continue;
       }
       if (entry.name === 'mockServiceWorker.js') {
-        found.add('mockServiceWorker.js');
+        checked++;
+        leak('mockServiceWorker.js');
         continue;
       }
       if (!TEXT_FILE_EXTENSIONS.includes(entry.name.slice(entry.name.lastIndexOf('.')))) {
@@ -241,19 +252,22 @@ async function findProdSafetyLeaks(buildDir: string): Promise<string[]> {
       let content: string;
       try {
         content = await readFile(path, 'utf-8');
-      } catch {
+      } catch (error) {
+        problems.add(`--assert-prod-safe could not read ${path} (${(error as NodeJS.ErrnoException).code})`);
         continue;
       }
+      checked++;
       for (const marker of PROD_SAFETY_MARKERS) {
-        if (content.includes(marker)) {
-          found.add(marker);
-        }
+        if (content.includes(marker)) leak(marker);
       }
     }
   }
 
   await walk(buildDir);
-  return [...found];
+  if (checked === 0 && problems.size === 0) {
+    problems.add(`--assert-prod-safe found no build files (${TEXT_FILE_EXTENSIONS.join(', ')}) in ${buildDir}, nothing was checked`);
+  }
+  return [...problems];
 }
 
 /**
@@ -263,7 +277,7 @@ async function findProdSafetyLeaks(buildDir: string): Promise<string[]> {
  * no string DSL and are skipped from re-validation (they parsed fine already;
  * full object-form validation is R13).
  */
-async function doctorJson(projectDir: string, mockDir: string): Promise<CommandResult> {
+async function doctorJson(projectDir: string, mockDir: string, assertProdSafe: string | undefined): Promise<CommandResult> {
   let project;
   try {
     project = await loadProject(projectDir, mockDir);
@@ -291,7 +305,10 @@ async function doctorJson(projectDir: string, mockDir: string): Promise<CommandR
 
   const issues = validateSchemas(source, { knownCustomTypes: Object.keys(project.customDictionaries) });
   const routeIssues = validateRoutes(project.routes, project.entities).map((i) => ({ code: i.code, entity: '', route: i.route, message: i.message }));
-  const all = [...issues, ...routeIssues];
+  const prodIssues = assertProdSafe === undefined
+    ? []
+    : (await findProdSafetyProblems(assertProdSafe)).map((message) => ({ code: 'MP-PROD-001', entity: '', message }));
+  const all = [...issues, ...routeIssues, ...prodIssues];
   console.log(JSON.stringify(all, null, 2));
   return { ok: all.length === 0, messages: [], warnings: [] };
 }
@@ -307,7 +324,7 @@ export async function doctor(projectDir: string, options: DoctorOptions = {}): P
   // --json: emit every issue at once (same data cloud shows), instead of the
   // throw-on-first-error text path. Prints raw JSON to stdout.
   if (options.json) {
-    return doctorJson(projectDir, config.dir);
+    return doctorJson(projectDir, config.dir, options.assertProdSafe);
   }
 
   let project;
@@ -345,13 +362,8 @@ export async function doctor(projectDir: string, options: DoctorOptions = {}): P
   ];
 
   if (options.assertProdSafe !== undefined) {
-    const leaks = await findProdSafetyLeaks(options.assertProdSafe);
-    if (leaks.length > 0) {
-      return fail(messages, [
-        ...warnings,
-        ...leaks.map((leak) => `mock layer leaked into the production build: found "${leak}"`),
-      ]);
-    }
+    const problems = await findProdSafetyProblems(options.assertProdSafe);
+    if (problems.length > 0) return fail(messages, [...warnings, ...problems]);
     messages.push(`--assert-prod-safe: no mock markers found in ${options.assertProdSafe}`);
   }
 

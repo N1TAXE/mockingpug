@@ -1,12 +1,12 @@
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { routeEntity, type Route } from '../../core/index.js';
 import { appIdentity } from '../cloud/appIdentity.js';
 import { cloudAdvice } from '../cloud/advice.js';
 import { CloudError, getProject, pullProject, type PullResponse } from '../cloud/client.js';
 import { readLinkFile, resolveToken } from '../cloud/config.js';
 import { loadConfig } from '../mockConfig.js';
-import { fail, ok, type CommandResult } from '../commandResult.js';
+import { asCommandFailure, fail, ok, type CommandResult } from '../commandResult.js';
 
 export interface PullOptions {
   /** Overrides the linked project id (CI: `--project`). */
@@ -32,6 +32,9 @@ const stringify = (value: unknown): string => `${JSON.stringify(value, null, 2)}
 
 async function statusOf(path: string, content: string): Promise<'new' | 'same' | 'changed'> {
   try {
+    // Match the exact name: on Windows/macOS reading `User.json` also opens `user.json`,
+    // which is a different table and is planned as a removal.
+    if (!(await readdir(dirname(path))).includes(basename(path))) return 'new';
     return (await readFile(path, 'utf-8')) === content ? 'same' : 'changed';
   } catch {
     return 'new';
@@ -192,12 +195,14 @@ async function pullOnce(
     };
   }
 
-  const applied = changes.filter((c) => c.status !== 'same');
-  for (const change of applied) await applyChange(change);
+  // Removals first: where file names ignore case, removing `user.json` after
+  // writing `User.json` would delete the file just written.
+  const written = changes.filter((c) => c.status === 'new' || c.status === 'changed');
+  for (const change of [...removed, ...written]) await applyChange(change);
 
   const messages = [
     `pulled v${pull.version} of "${pull.project.name}" (published ${pull.publishedAt})`,
-    `${applied.filter((c) => c.status !== 'removed').length} file(s) written, ${removed.length} removed, ${changes.length - applied.length} unchanged`,
+    `${written.length} file(s) written, ${removed.length} removed, ${changes.length - written.length - removed.length} unchanged`,
   ];
   const warnings: string[] = [];
   if (pull.project.seed !== undefined && String(pull.project.seed) !== String(config.seed)) {
@@ -220,7 +225,12 @@ export async function pull(projectDir: string, options: PullOptions = {}): Promi
   const token = await resolveToken();
   if (!token) return fail(['not signed in — run "mockingpug login" (or set MOCKINGPUG_TOKEN)']);
 
-  const projectId = options.project ?? (await readLinkFile(projectDir))?.projectId;
+  let projectId = options.project;
+  try {
+    projectId ??= (await readLinkFile(projectDir))?.projectId;
+  } catch (error) {
+    return asCommandFailure(error);
+  }
   if (!projectId) return fail(['no linked project — run "mockingpug link <projectId>" (or pass --project)']);
 
   const first = await pullOnce(projectDir, projectId, token, options);

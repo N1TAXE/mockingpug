@@ -101,6 +101,15 @@ describe('run: CLI dispatch and exit codes', () => {
     warnSpy.mockRestore();
   });
 
+  it.each([[['--assert-prod-safe']], [['--assert-prod-safe', '--strict']]])('doctor %j without a directory exits 1', async (args) => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await writeFiles({ 'mock/api/user/schema.json': JSON.stringify({ amount: 1, data: { id: 'uuid' } }) });
+    expect(await run(['doctor', ...args], dir)).toBe(1);
+    logSpy.mockRestore();
+    warnSpy.mockRestore();
+  });
+
   it('catches unexpected (non-MockingpugError) failures and exits 1 without throwing', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     // A directory that cannot exist as a valid project path (null byte) forces

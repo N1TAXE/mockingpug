@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { launchBrowser } from '../browser.js';
 import { cloudBaseUrl, readLinkFile } from '../cloud/config.js';
 import { asCommandFailure, fail, ok, type CommandResult } from '../commandResult.js';
 
@@ -9,23 +9,6 @@ import { asCommandFailure, fail, ok, type CommandResult } from '../commandResult
  */
 const TABS = ['schema', 'api', 'data'] as const;
 type Tab = (typeof TABS)[number];
-
-/** Opens a URL in the user's default browser, cross-platform, without a dependency. */
-function launchBrowser(url: string): void {
-  const platform = process.platform;
-  const [cmd, args] =
-    platform === 'win32'
-      ? ['cmd', ['/c', 'start', '', url]]
-      : platform === 'darwin'
-        ? ['open', [url]]
-        : ['xdg-open', [url]];
-  // Detached + unref so the CLI can exit without waiting on the browser.
-  const child = spawn(cmd, args as string[], { stdio: 'ignore', detached: true });
-  child.on('error', () => {
-    /* best-effort: the URL is always printed, so the user can open it manually */
-  });
-  child.unref();
-}
 
 export interface OpenOptions {
   /** Injectable opener for tests; defaults to the real browser launcher. */
@@ -48,7 +31,7 @@ export async function open(projectDir: string, tab: string | undefined, options:
       return fail(['this folder is not linked to a cloud project — run "mockingpug link <projectId>" first']);
     }
 
-    const base = `${cloudBaseUrl()}/p/${link.projectId}`;
+    const base = `${cloudBaseUrl()}/p/${encodeURIComponent(link.projectId)}`;
     const url = tab ? `${base}/${tab}` : base;
 
     (options.open ?? launchBrowser)(url);

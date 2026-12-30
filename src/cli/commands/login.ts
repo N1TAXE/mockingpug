@@ -1,19 +1,7 @@
-import { execFile } from 'node:child_process';
+import { launchBrowser } from '../browser.js';
 import { CloudError, deviceStart, pollToken } from '../cloud/client.js';
 import { writeAuthConfig } from '../cloud/config.js';
 import { fail, ok, type CommandResult } from '../commandResult.js';
-
-/** Opens `url` in the default browser, best-effort (the user can also copy it manually). */
-function openBrowser(url: string): void {
-  const command = process.platform === 'win32' ? 'cmd' : process.platform === 'darwin' ? 'open' : 'xdg-open';
-  const args = process.platform === 'win32' ? ['/c', 'start', '""', url] : [url];
-  try {
-    const child = execFile(command, args);
-    child.on('error', () => {});
-  } catch {
-    /* headless / no opener: the printed URL is the fallback */
-  }
-}
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
@@ -33,7 +21,7 @@ export async function login(options: { open?: boolean } = {}): Promise<CommandRe
 
   console.log(`[mockingpug] To sign in, open:\n  ${device.verificationUriComplete}`);
   console.log(`[mockingpug] and confirm this code: ${device.userCode}`);
-  if (options.open !== false) openBrowser(device.verificationUriComplete);
+  if (options.open !== false) launchBrowser(device.verificationUriComplete);
 
   const deadline = Date.now() + device.expiresIn * 1000;
   const intervalMs = Math.max(1, device.interval) * 1000;
