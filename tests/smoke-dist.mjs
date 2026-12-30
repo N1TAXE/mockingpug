@@ -2,8 +2,12 @@
 // Every entry is bundled on its own (`splitting: false`), so state kept in a
 // module is a separate copy in each of them. Unit tests import `src` and can't see that.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { register } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 // `next/server` resolves only through a bundler (Next has no `exports` map), so do what Next's own does.
 register(`data:text/javascript,export const resolve = (s, c, next) => next(s === 'next/server' ? 'next/server.js' : s, c);`);
@@ -44,5 +48,15 @@ const create = () => executeGraphQL({ query: 'mutation { createUser(input: {}) {
 await Promise.all([post(), create(), post(), create()]);
 const ids = (await store.load('user')).records.map((r) => r.id);
 assert.equal(new Set(ids).size, 5, `expected 5 different records, got ${ids}`);
+
+// `node_modules/.bin/mpug` is a symlink on Linux and macOS (and pnpm links whole folders):
+// the CLI must notice it was launched through one, not exit 0 having done nothing.
+const tmp = mkdtempSync(join(tmpdir(), 'mpug-smoke-'));
+symlinkSync(fileURLToPath(new URL('../dist', import.meta.url)), join(tmp, 'dist'), 'junction');
+const cli = spawnSync(process.execPath, [join(tmp, 'dist', 'cli', 'bin.js'), 'generators'], { encoding: 'utf-8' });
+rmSync(join(tmp, 'dist'));
+rmSync(tmp, { recursive: true });
+assert.equal(cli.status, 0, cli.stderr);
+assert.match(cli.stdout, /uuid/, 'the CLI printed nothing when launched through a symlink');
 
 console.log(`ok: ${Object.keys(exports).length} entries`);
