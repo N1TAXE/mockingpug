@@ -78,6 +78,37 @@ describe('migrate', () => {
     expect(routes.every((r) => !r.path.includes(':id'))).toBe(true);
   });
 
+  it('deletes only what it converted: neighbours and nested tables survive', async () => {
+    await writeFiles({
+      'mock/api/shop/schema.json': JSON.stringify({ amount: 1, data: { id: 'uuid' } }),
+      'mock/api/shop/item/schema.json': JSON.stringify({ amount: 2, data: { id: 'uuid' } }),
+      'mock/api/shop/notes.md': 'mine',
+    });
+    const result = await migrate(dir, { yes: true });
+    expect(result.ok).toBe(true);
+    expect(await readFile(join(dir, 'mock/api/shop/notes.md'), 'utf-8')).toBe('mine');
+    expect(existsSync(join(dir, 'mock/api/shop/item'))).toBe(false);
+    expect(Object.keys((await loadProject(dir, 'mock')).entities).sort()).toEqual(['item', 'shop']);
+    expect(result.warnings.join()).toContain('kept mock/api');
+  });
+
+  it('stops before writing anything when two folders map to one table', async () => {
+    const files = { 'mock/api/a/user/schema.json': JSON.stringify({ amount: 1, data: { id: 'uuid' } }), 'mock/api/b/user/schema.json': JSON.stringify({ amount: 2, data: { id: 'uuid' } }) };
+    await writeFiles(files);
+    const result = await migrate(dir, { yes: true });
+    expect(result.ok).toBe(false);
+    expect(result.messages[0]).toContain('duplicate entity name "user"');
+    for (const file of Object.keys(files)) expect(existsSync(join(dir, file))).toBe(true);
+    expect(existsSync(join(dir, 'mock/tables'))).toBe(false);
+  });
+
+  it('reports broken JSON with the file, not a stack trace', async () => {
+    await writeFiles({ 'mock/api/user/schema.json': '{ nope' });
+    const result = await migrate(dir, { yes: true });
+    expect(result.ok).toBe(false);
+    expect(result.messages[0]).toMatch(/invalid JSON[\s\S]*schema\.json/);
+  });
+
   it('skips an entity whose target files already exist, without clobbering', async () => {
     await writeFiles({
       'mock/api/user/schema.json': JSON.stringify({ amount: 1, data: { id: 'uuid' } }),

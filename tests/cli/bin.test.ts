@@ -52,6 +52,59 @@ describe('run: CLI dispatch and exit codes', () => {
     errorSpy.mockRestore();
   });
 
+  it.each(['doctor', 'generate', 'types', 'docs', 'codegen', 'migrate', 'prune', 'reset'])('%s explains a broken mock.config.js without a stack trace', async (command) => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await writeFiles({ 'mock.config.js': 'throw new Error("boom in config")' });
+    expect(await run([command, '--yes'], dir)).toBe(1);
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(logSpy.mock.calls.flat().join('\n')).toContain('failed to load mock.config.js');
+    logSpy.mockRestore();
+    errorSpy.mockRestore();
+  });
+
+  it('doctor --json reports a broken mock.config.js as a JSON issue', async () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await writeFiles({ 'mock.config.js': 'throw new Error("boom")' });
+    expect(await run(['doctor', '--json'], dir)).toBe(1);
+    expect(JSON.parse(String(logSpy.mock.calls[0]![0]))).toEqual([expect.objectContaining({ code: 'MP-CONFIG-007' })]);
+    logSpy.mockRestore();
+  });
+
+  it.each([['abc'], ['0'], ['1.5'], []])('pull rejects --version %s before contacting the cloud', async (...version) => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    expect(await run(['pull', '--version', ...version], dir)).toBe(1);
+    expect(logSpy.mock.calls.flat().join()).toContain('--version needs');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+    logSpy.mockRestore();
+  });
+
+  it.each([
+    ['link', []],
+    ['open', []],
+    ['pull', []],
+    ['login', []],
+  ])('%s without a link or a cloud exits 1 with a message', async (command, args) => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const saved = { ...process.env };
+    process.env.MOCKINGPUG_URL = 'http://127.0.0.1:1';
+    process.env.MOCKINGPUG_CONFIG_HOME = dir;
+    delete process.env.MOCKINGPUG_TOKEN;
+    expect(await run([command, ...args], dir)).toBe(1);
+    expect(logSpy.mock.calls.flat().join()).toContain('[mockingpug]');
+    process.env = saved;
+    logSpy.mockRestore();
+  });
+
+  it('generators, types, docs, codegen and migrate exit 0 on a valid project', async () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await writeFiles({ 'mock/api/user/schema.json': JSON.stringify({ amount: 1, data: { id: 'uuid' } }) });
+    for (const command of ['generators', 'types', 'docs', 'codegen', 'migrate']) expect(await run([command], dir), command).toBe(0);
+    logSpy.mockRestore();
+  });
+
   it('prune exits 1 without --yes when orphans exist, 0 when confirmed', async () => {
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
     await writeFiles({

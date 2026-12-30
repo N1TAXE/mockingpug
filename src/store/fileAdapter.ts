@@ -1,4 +1,5 @@
-import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { StoreError } from '../core/index.js';
 import { assertSafeEntityName, type StoreAdapter, type StoredEntity } from './adapter.js';
@@ -47,10 +48,22 @@ export class FileStoreAdapter implements StoreAdapter {
 
   async save(entityName: string, data: StoredEntity): Promise<void> {
     const filePath = this.pathFor(entityName);
+    // Written aside and renamed over, so a crash midway can't leave half a file.
+    const tempPath = `${filePath}.${randomUUID()}.tmp`;
     try {
       await mkdir(this.baseDir, { recursive: true });
-      await writeFile(filePath, JSON.stringify(data, null, 2), 'utf-8');
+      const content = JSON.stringify(data, null, 2);
+      await writeFile(tempPath, content, 'utf-8');
+      try {
+        await rename(tempPath, filePath);
+      } catch (error) {
+        // Windows refuses to replace a file another program holds open; writing into it still works.
+        if (!['EPERM', 'EACCES', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+        await writeFile(filePath, content, 'utf-8');
+        await rm(tempPath, { force: true });
+      }
     } catch (error) {
+      await rm(tempPath, { force: true }).catch(() => {});
       throw new StoreError('MP-STORE-002', `failed to write store file for "${entityName}"`, {
         location: { file: filePath },
         cause: error,

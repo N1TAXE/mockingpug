@@ -279,6 +279,7 @@ export async function loadConfig(projectDir: string): Promise<MockConfig> {
   } catch (error) {
     throw new ConfigError('MP-CONFIG-007', 'failed to load mock.config.js', {
       location: { file: configPath },
+      hint: (error as Error).message,
       cause: error,
     });
   }

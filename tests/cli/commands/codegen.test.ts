@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { codegen } from '../../../src/cli/commands/codegen.js';
 
@@ -36,6 +36,14 @@ describe('codegen', () => {
     expect(out).toContain('"kind": "custom"');
     expect(out).toContain('"id": "users_list"');
     expect(out).toContain('"role"'); // dictionary carried
+  });
+
+  it('writes project-relative paths, so nothing about the machine ends up in git', async () => {
+    await write('mock/tables/user.json', JSON.stringify({ amount: 1, data: { id: 'uuid' } }));
+    await codegen(dir);
+    const out = await readFile(join(dir, 'mock', '.generated', 'schemas.ts'), 'utf-8');
+    expect(out).toContain('"file": "mock/tables/user.json"');
+    expect(out).not.toContain(basename(dir));
   });
 
   it('fails cleanly on a broken schema', async () => {

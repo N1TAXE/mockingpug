@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeOrigin } from '../../src/cli/cloud/appIdentity.js';
+import { headerName, normalizeOrigin } from '../../src/cli/cloud/appIdentity.js';
+
+describe('headerName', () => {
+  it('sends ASCII names as they are and encodes what a header cannot carry', () => {
+    for (const name of ['my-app', 'My App (2)', 'a_b.c+d&e']) expect(headerName(name)).toBe(name);
+    for (const name of ['Проект', 'café', '100%', '日本']) {
+      const header = headerName(name);
+      expect(new Headers({ x: header }).get('x')).toBe(header);
+      expect(decodeURIComponent(header)).toBe(name);
+    }
+  });
+});
 
 describe('normalizeOrigin (R28: one App-Id per repo)', () => {
   it('collapses ssh, https and dirty forms of the same repo to one host/owner/repo', () => {

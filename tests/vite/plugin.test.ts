@@ -67,6 +67,7 @@ describe('mockingpug() vite plugin', () => {
     const mod: Record<string, unknown> = {};
     new Function('exports', code.replace(/export const/g, 'exports.'))(mod);
     expect((mod.schemas as Record<string, unknown>).user).toBeDefined();
+    expect(code).toContain('"file":"mock/api/user/schema.json"'); // relative: this ends up in the bundle
     // legacy api/user → a resource route so the virtual module carries the API too
     expect((mod.routes as Array<{ table?: string }>).some((r) => r.table === 'user')).toBe(true);
   });

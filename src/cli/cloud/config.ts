@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { ConfigError } from '../../core/index.js';
@@ -46,7 +46,8 @@ export async function readAuthConfig(): Promise<AuthConfig | undefined> {
 export async function writeAuthConfig(config: AuthConfig): Promise<void> {
   const path = authConfigPath();
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, `${JSON.stringify(config, null, 2)}\n`, 'utf-8');
+  await writeFile(path, `${JSON.stringify(config, null, 2)}\n`, { encoding: 'utf-8', mode: 0o600 });
+  await chmod(path, 0o600); // `mode` only applies to a new file
 }
 
 /**

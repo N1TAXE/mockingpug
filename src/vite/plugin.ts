@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import type { Plugin } from 'vite';
 import { loadConfig } from '../cli/mockConfig.js';
-import { loadProject } from '../cli/schemaLoader.js';
+import { loadProject, portableEntities } from '../cli/schemaLoader.js';
 
 export const VIRTUAL_MODULE_ID = 'virtual:mockingpug/schemas';
 export const RESOLVED_VIRTUAL_MODULE_ID = `\0${VIRTUAL_MODULE_ID}`;
@@ -39,7 +39,7 @@ export function mockingpug(options: MockingpugVitePluginOptions = {}): Plugin {
     const config = await loadConfig(root);
     const project = await loadProject(root, options.dir ?? config.dir);
     return [
-      `export const schemas = ${JSON.stringify(project.entities)};`,
+      `export const schemas = ${JSON.stringify(portableEntities(project, root))};`,
       `export const routes = ${JSON.stringify(project.routes)};`,
       `export const customDictionaries = ${JSON.stringify(project.customDictionaries)};`,
       `export const mockConfig = ${JSON.stringify(config)};`,

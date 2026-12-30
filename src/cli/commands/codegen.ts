@@ -2,7 +2,7 @@ import { watch } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import { loadConfig } from '../mockConfig.js';
-import { loadProject } from '../schemaLoader.js';
+import { loadProject, portableEntities } from '../schemaLoader.js';
 import { asCommandFailure, ok, type CommandResult } from '../commandResult.js';
 
 const GENERATED_DIR = '.generated';
@@ -19,12 +19,12 @@ const BANNER = [
  * gives a Vite app, but as a real file for bundlers without a plugin (Metro /
  * React Native, Expo). Consume it with a plain `import`.
  */
-function renderModule(project: Awaited<ReturnType<typeof loadProject>>, config: unknown): string {
+function renderModule(project: Awaited<ReturnType<typeof loadProject>>, projectDir: string, config: unknown): string {
   return [
     BANNER,
     "import type { EntitySchema, Route, CustomDictionaryEntry } from 'mockingpug';",
     '',
-    `export const schemas: Record<string, EntitySchema> = ${JSON.stringify(project.entities, null, 2)};`,
+    `export const schemas: Record<string, EntitySchema> = ${JSON.stringify(portableEntities(project, projectDir), null, 2)};`,
     `export const routes: Route[] = ${JSON.stringify(project.routes, null, 2)};`,
     `export const customDictionaries: Record<string, CustomDictionaryEntry[]> = ${JSON.stringify(project.customDictionaries, null, 2)};`,
     `export const mockConfig = ${JSON.stringify(config, null, 2)} as const;`,
@@ -37,7 +37,7 @@ async function generateOnce(projectDir: string): Promise<{ outPath: string; enti
   const project = await loadProject(projectDir, config.dir);
   const outPath = join(projectDir, config.dir, GENERATED_DIR, 'schemas.ts');
   await mkdir(dirname(outPath), { recursive: true });
-  await writeFile(outPath, renderModule(project, config), 'utf-8');
+  await writeFile(outPath, renderModule(project, projectDir, config), 'utf-8');
   return { outPath, entities: Object.keys(project.entities).length, routes: project.routes.length };
 }
 

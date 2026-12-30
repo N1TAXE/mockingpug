@@ -71,6 +71,15 @@ async function detectFramework(projectDir: string): Promise<string> {
   }
 }
 
+/**
+ * A header value can only be latin-1, and `fetch` throws on anything else.
+ * Plain ASCII names go as they are (any server version reads them); the rest,
+ * and names with a literal `%`, are percent-encoded for the server to decode.
+ */
+export function headerName(name: string): string {
+  return /^[\x20-\x24\x26-\x7e]*$/.test(name) ? name : encodeURIComponent(name);
+}
+
 export async function appIdentity(projectDir: string): Promise<AppIdentity> {
   const origin = await gitOrigin(projectDir);
   const idSource = origin ? normalizeOrigin(origin) : projectDir;
@@ -79,7 +88,7 @@ export async function appIdentity(projectDir: string): Promise<AppIdentity> {
   const name = origin ? basename(origin.replace(/\.git$/, '')) || basename(projectDir) : basename(projectDir);
   return {
     'X-Mockingpug-App-Id': appId,
-    'X-Mockingpug-App-Name': name,
+    'X-Mockingpug-App-Name': headerName(name),
     'X-Mockingpug-Framework': await detectFramework(projectDir),
   };
 }

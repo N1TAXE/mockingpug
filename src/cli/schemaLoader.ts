@@ -21,6 +21,13 @@ export interface LoadedProject {
   routes: Route[];
 }
 
+/** `entities` with `file` relative to the project: for generated modules, which end up in git and in the bundle. */
+export function portableEntities(project: LoadedProject, projectDir: string): Record<string, EntitySchema> {
+  return Object.fromEntries(
+    Object.entries(project.entities).map(([name, schema]) => [name, { ...schema, file: relative(projectDir, schema.file).replaceAll('\\', '/') }]),
+  );
+}
+
 // `resource` is intentionally absent: it's an internal legacy/default kind, not
 // authored in `routes/`. Users declare explicit list/one/mutation endpoints.
 const ROUTE_KINDS = new Set<Route['kind']>(['list', 'one', 'mutation', 'composite', 'action', 'static', 'handler']);

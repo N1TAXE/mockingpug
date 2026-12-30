@@ -289,10 +289,10 @@ function schemaIssues(project: LoadedProject): SchemaIssue[] {
 const CLOUD_ONLY_ISSUES = new Set(['MP-VALID-001', 'MP-VALID-004', 'MP-VALID-005']);
 
 /** `doctor --json`: print every issue as JSON. */
-async function doctorJson(projectDir: string, mockDir: string, assertProdSafe: string | undefined): Promise<CommandResult> {
+async function doctorJson(projectDir: string, assertProdSafe: string | undefined): Promise<CommandResult> {
   let project;
   try {
-    project = await loadProject(projectDir, mockDir);
+    project = await loadProject(projectDir, (await loadConfig(projectDir)).dir);
   } catch (error) {
     // A hard load/parse failure still reports as one JSON issue.
     const issue = error instanceof MockingpugError
@@ -318,13 +318,13 @@ async function doctorJson(projectDir: string, mockDir: string, assertProdSafe: s
  * effort) orphaned entities left over in a file-backed store.
  */
 export async function doctor(projectDir: string, options: DoctorOptions = {}): Promise<CommandResult> {
-  const config = await loadConfig(projectDir);
-
   // --json: emit every issue at once (same data cloud shows), instead of the
   // throw-on-first-error text path. Prints raw JSON to stdout.
   if (options.json) {
-    return doctorJson(projectDir, config.dir, options.assertProdSafe);
+    return doctorJson(projectDir, options.assertProdSafe);
   }
+
+  const config = await loadConfig(projectDir);
 
   let project;
   try {

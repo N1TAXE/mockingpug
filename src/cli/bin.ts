@@ -15,7 +15,8 @@ import { link } from './commands/link.js';
 import { open } from './commands/open.js';
 import { pull } from './commands/pull.js';
 import { migrate } from './commands/migrate.js';
-import type { CommandResult } from './commandResult.js';
+import { MockingpugError } from '../core/index.js';
+import { fail, type CommandResult } from './commandResult.js';
 
 const USAGE = `Usage: mockingpug <command> [flags]
 
@@ -109,6 +110,10 @@ export async function run(argv: string[], cwd: string): Promise<number> {
       }
       case 'pull': {
         const versionRaw = flagValue(rest, '--version');
+        if (versionRaw !== undefined && !/^[1-9]\d*$/.test(versionRaw)) {
+          printResult(fail([`--version needs a published version number, got "${versionRaw}"`]));
+          return 1;
+        }
         const result = await pull(cwd, {
           watch: flags.has('--watch'),
           yes: flags.has('--yes'),
@@ -163,10 +168,12 @@ export async function run(argv: string[], cwd: string): Promise<number> {
         return 1;
     }
   } catch (error) {
-    // Anything reaching here is NOT a recognized mockingpug domain error
-    // (those are already caught and turned into CommandResult by the
-    // commands themselves). Let it surface with a full stack trace, since
-    // that means something is genuinely broken.
+    // The user's own mistake (a broken mock.config.js, mostly): the message says it all.
+    if (error instanceof MockingpugError) {
+      printResult(fail([error.message]));
+      return 1;
+    }
+    // Anything else is a bug. Let it surface with a full stack trace.
     console.error('[mockingpug] unexpected internal error:');
     console.error(error);
     return 1;

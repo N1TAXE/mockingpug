@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -43,6 +43,12 @@ describe('cloud config', () => {
 
   it('resolveToken: MOCKINGPUG_TOKEN wins over the config file', async () => {
     await writeAuthConfig({ token: 'mp_cli_fromconfig' });
+    // Windows has no such permission bits; elsewhere nobody else may read the token.
+    if (process.platform !== 'win32') {
+      await chmod(authConfigPath(), 0o644); // written by an older version
+      await writeAuthConfig({ token: 'mp_cli_fromconfig' });
+      expect((await stat(authConfigPath())).mode & 0o777).toBe(0o600);
+    }
     expect(await resolveToken()).toBe('mp_cli_fromconfig');
     process.env.MOCKINGPUG_TOKEN = 'mp_ci_fromenv';
     expect(await resolveToken()).toBe('mp_ci_fromenv');
