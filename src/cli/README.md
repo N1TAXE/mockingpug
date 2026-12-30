@@ -22,10 +22,14 @@ manager's own one-off-execute command if you're not on npm — same
 | Package manager | Install | Run |
 |---|---|---|
 | npm | `npm install -D mockingpug` | `npx mpug <command>` |
-| pnpm | `pnpm add -D mockingpug` | `pnpm exec mpug <command>` (or `pnpm dlx mpug <command>` for a one-off run with nothing installed) |
-| yarn (berry) | `yarn add -D mockingpug` | `yarn exec mpug <command>` (or `yarn dlx mpug <command>` for a one-off run with nothing installed) |
+| pnpm | `pnpm add -D mockingpug` | `pnpm exec mpug <command>` (or `pnpm dlx mockingpug <command>` for a one-off run with nothing installed) |
+| yarn (berry) | `yarn add -D mockingpug` | `yarn exec mpug <command>` (or `yarn dlx mockingpug <command>` for a one-off run with nothing installed) |
 | bun | `bun add -D mockingpug` | `bunx mpug <command>` |
 | deno | `deno add npm:mockingpug` | `deno run -A npm:mockingpug <command>` (needs `-A`/broad permissions: the CLI reads/writes `mock/`, `.mockingpug/`, and `mock.config.js`) |
+
+Until the package is installed, use its full name: `npx mockingpug <command>`.
+The short `mpug` is only a command inside it, so without an install a package
+manager looks for a different package called `mpug`.
 
 `pnpm dlx`/`yarn dlx`/plain `npx` without a prior install all fetch fresh
 from the registry each time rather than using a project-local install —
