@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { fileURLToPath } from 'node:url';
-import { resolve } from 'node:path';
+import { realpathSync } from 'node:fs';
 import { init } from './commands/init.js';
 import { doctor } from './commands/doctor.js';
 import { generate } from './commands/generate.js';
@@ -148,7 +148,9 @@ export async function run(argv: string[], cwd: string): Promise<number> {
 }
 
 /* v8 ignore start -- process wiring, exercised via run() in tests instead */
-if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+// `realpathSync`: `node_modules/.bin/mpug` is a symlink on Linux and macOS, while Node
+// gives the real path in `import.meta.url`. Compared as is, the CLI would exit 0 having done nothing.
+if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) {
   run(process.argv.slice(2), process.cwd()).then((code) => {
     process.exitCode = code;
   });
