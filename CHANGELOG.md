@@ -184,6 +184,10 @@ not regenerated. To keep a copy, export a snapshot from the devtools panel first
 
 ### Fixed
 
+- **Requests hanging in development with `<MockProvider>`**: under React
+  StrictMode, and when a hot reload remounted the provider, it stopped and
+  restarted a running worker, and requests the page sent at that moment were
+  never answered.
 - **The CLI did nothing on Linux and macOS when run through `npx mpug`** (or any
   symlink) and exited with code 0.
 - **Security.** `mpug open` and `mpug login` no longer pass a URL through
