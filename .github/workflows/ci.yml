@@ -2,29 +2,36 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, dev]
   pull_request:
-    branches: [master]
+    branches: [master, dev]
 
 permissions:
   contents: read
 
 jobs:
   test:
-    name: typecheck, test, build
-    runs-on: ubuntu-latest
+    name: typecheck, test, build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows too: launching a browser and case-insensitive paths behave differently there.
+        os: [ubuntu-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
           cache: npm
 
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test
+      # Runs the tests and fails below the thresholds in vitest.config.ts.
+      - run: npm run coverage
       - run: npm run build
+      - run: node tests/smoke-dist.mjs
 
   verify-package-managers:
     name: cli smoke test (${{ matrix.manager }})
@@ -35,12 +42,12 @@ jobs:
       matrix:
         manager: [npm, pnpm, yarn, bun, deno]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # Always via Node/npm: this is what builds the tarball under test,
       # independent of which package manager the matrix leg is verifying as
       # a *consumer*.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
           cache: npm
@@ -52,7 +59,7 @@ jobs:
         run: echo "TARBALL=$(ls /tmp/mockingpug-*.tgz)" >> "$GITHUB_ENV"
 
       - if: matrix.manager == 'pnpm'
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
         with:
           version: 9
 
@@ -60,12 +67,18 @@ jobs:
         run: corepack enable && corepack prepare yarn@stable --activate
 
       - if: matrix.manager == 'bun'
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
 
       - if: matrix.manager == 'deno'
-        uses: denoland/setup-deno@v2
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: v2.x
+
+      # The lowest version `engines` promises. Built above on 20, run here on 18.
+      - if: matrix.manager == 'npm'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 18
 
       # A minimal consumer project: one entity schema is enough to exercise
       # the full `init`(implicit via schema present)/`doctor`/`generate`/
@@ -153,9 +166,9 @@ jobs:
           test -f .mockingpug/db/user.json
           test -f .mockingpug/types/index.d.ts
 
-      # Resolution only, deliberately not a real import: `mockingpug/react`
-      # and `mockingpug/next` pull in `react`/`next` at the top of the
-      # module, which aren't (and shouldn't need to be) installed for this
+      # Resolution only, deliberately not a real import (tests/smoke-dist.mjs
+      # imports every entry): most of them pull in a peer (`react`, `next`,
+      # `msw`, …) at the top of the module, which aren't (and shouldn't need to be) installed for this
       # CLI-focused smoke test. `import.meta.resolve()` exercises exactly
       # the thing each manager historically gets wrong for a package with
       # ESM-only conditional `exports` sub-paths — pnpm's strict,
@@ -166,11 +179,15 @@ jobs:
       # this point `node_modules` exists regardless of which one populated
       # it, and plain `node` (from the unconditional setup-node step) can
       # resolve against any of their layouts.
-      - name: verify mockingpug/react, mockingpug/next, mockingpug/vite subpath exports resolve
+      - name: verify every subpath export resolves
         working-directory: /tmp/consumer
         run: |
           node --input-type=module -e "
-          for (const sub of ['mockingpug/react', 'mockingpug/next', 'mockingpug/vite']) {
-            console.log(sub, '->', import.meta.resolve(sub));
+          import { existsSync, readFileSync } from 'node:fs';
+          const pkg = JSON.parse(readFileSync('node_modules/mockingpug/package.json', 'utf-8'));
+          for (const key of Object.keys(pkg.exports)) {
+            const url = import.meta.resolve(key.replace('.', 'mockingpug'));
+            if (!existsSync(new URL(url))) throw new Error(key + ' -> ' + url + ' does not exist');
+            console.log(key, '->', url);
           }
           "

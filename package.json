@@ -19,6 +19,9 @@
   "author": "N1TAXE <n1taxe.com@gmail.com>",
   "type": "module",
   "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/N1TAXE/mockingpug.git"

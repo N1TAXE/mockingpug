@@ -48,6 +48,7 @@ describe('devtools data window', () => {
     await flush();
     expect(win.textContent).toContain('server is down');
     expect(win.textContent).not.toContain('loading…');
+    expect(label('Edit user records')).toBeNull(); // nothing to edit
   });
 
   it('refuses to save added, removed or re-identified records, and saves plain edits', async () => {

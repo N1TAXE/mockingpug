@@ -371,7 +371,7 @@ function createDataWindow(
 
     const extraActions = editing
       ? [iconButton(ICON_CROSS, `Cancel editing ${entity}`, cancelEdit), iconButton(ICON_CHECK, `Save ${entity} changes`, () => void saveEdit())]
-      : [iconButton(ICON_EDIT, `Edit ${entity} records`, startEdit)];
+      : records === null ? [] : [iconButton(ICON_EDIT, `Edit ${entity} records`, startEdit)];
     root.append(panelHeader({
       title: entity, icon: 'dir', extraActions,
       onReset: editing || records === null ? undefined : () => void handleReset(), resetLabel: `Reset ${entity}`,
