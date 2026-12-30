@@ -2,85 +2,6 @@
 
 All notable changes to this project are documented in this file.
 
-## [2.0.0]
-
-Endpoints are now described separately from data tables ("шов 1"), and the
-package can sync a schema with MockingPug Cloud. **Breaking:** the `mock/`
-layout and config change — run `npx mpug migrate` to convert an existing
-project.
-
-### Breaking
-
-- **New `mock/` layout.** Data tables live in `mock/tables/<table>.json`
-  (just `{ amount, data, fixtures?, literal? }`); endpoints live in
-  `mock/routes/<group>.json`. The legacy `mock/api/<entity>/schema.json`
-  (table + implicit REST) still works, but `mpug migrate` converts it to the
-  new layout (GET → `list`/`one`, create/update/delete → `mutation`).
-- **A `mock/tables/` table has no implicit URL.** A table referenced by no
-  route is *internal* — generated and usable in relations/includes, but not
-  served. Legacy `mock/api/` tables keep their auto-CRUD.
-- **`bypass` moved from the table to the endpoint** (`migrate` carries it
-  across).
-
-### Added
-
-- **Endpoint model (`Route`)** in the browser-safe core: `list`, `one`,
-  `mutation` (a method map — responds `200`, doesn't write; real writes are
-  `action`, coming next), `static`, and opaque `action`/`handler`. Path
-  params (`:id`), `where` bindings (`:param` / `?query` / literal / array /
-  `$literal`), `select` projection, one-level `include`, per-endpoint
-  `sort`/`paginate`/`filterable`/`searchable`. `matchRoute`/`executeRoute`
-  are the shared engine both transports and the cloud build on.
-- **`mpug migrate`** — converts a legacy project to `tables/` + `routes/`.
-- **Cloud sync: `mpug login` / `link` / `pull`.** `pull` mirrors the
-  published schema 1:1 (writes + removes to match cloud; `handlers/`, custom
-  generators and `mock.config.js` are out of scope); `link` uploads existing
-  local mocks to the project draft (or pulls when there are none);
-  `--no-push` / `--force` / `--watch` / `--version` / `--project` /
-  `MOCKINGPUG_TOKEN`.
-- **doctor validates endpoints** (`MP-ROUTE-*`): unknown tables/fields,
-  path/method conflicts, bad includes, unused path params, invalid
-  `mutation` JSON, non-positive paginate limits.
-- **OpenAPI/docs are generated from endpoints**: responses reflect
-  `select` + `include`, fields no endpoint returns become `writeOnly`,
-  `mutation` request/response examples are documented.
-- **Nested objects in `data`**: a field value can be an object of sub-fields
-  (`"options": { "is_top": "boolean.0.15" }`), generated recursively; `select`
-  addresses leaves with a dotted path (`options.is_top`). No more fake 1:1
-  tables for value objects.
-- **Sort accepts the `-field` shorthand** (descending) alongside `field:desc`;
-  doctor validates a route's `sort` fields.
-- **`enum[...]` preserves literal types**: `enum[3600,86400]` yields numbers,
-  `enum[true,false]` booleans, `enum[ADMIN,USER]` strings.
-- **Correlated ref with renamed outputs**:
-  `{ "kind": "ref", "entity": "product", "fields": { "product_id": "id" } }`
-  maps target fields to renamed outputs from one picked record (no name
-  collisions).
-- **Nested `include` trees** (reverse form, capped at depth 3), and `include`
-  now resolves before `select` so a projected-away FK still joins.
-- **Literal-derived fields**: fields present in every `literal` record but
-  absent from `data` are inferred into the schema (typed by value).
-- **doctor** gains checks: custom-dictionary `max` capacity vs `amount`, and
-  mock routes shadowed by a real Next App Router handler.
-- **Dotted paths** in `select` and query filters address nested-object leaves
-  (`select: ["options.is_top"]`, `?options.is_top=true`).
-- **`composite` routes**: compose one response object from several table reads
-  (`shape: { slider: { from, sort }, banners: { from, where } }`; `first: true`
-  → a single object).
-- **`action` routes**: real writes — `insert`/`update`/`delete`/`increment`
-  effects (applied atomically) with `:param`/`?query`/`$body.*`/`$ref.*`/`$now`
-  bindings, then a `respond` (a query, a prior effect's `$ref`, or `status`+`body`).
-- **Configurable response envelope** (`response.envelope` + `listKey`):
-  `$payload`/`$meta` placeholders let the mock match a contract's exact body
-  shape (e.g. `{ data: { items: [...] }, meta, errors: [] }`).
-- **`mockingpug/vite`** virtual module now also exports `routes`.
-- **`data.<entity>.<field>!unique`** — 1:1 relations (identity mapping).
-
-### Changed
-
-- `mpug init` scaffolds the new `mock/{tables,routes,data}` layout.
-- Examples (Next.js, CRA, Vite) migrated to the endpoint format.
-
 ## [2.1.0]
 
 More framework reach (React Native, Vue, GraphQL), a public OpenAPI export, a
@@ -184,15 +105,6 @@ not regenerated. To keep a copy, export a snapshot from the devtools panel first
 
 ### Fixed
 
-- **Requests hanging in development with `<MockProvider>`**: under React
-  StrictMode, and when a hot reload remounted the provider, it stopped and
-  restarted a running worker, and requests the page sent at that moment were
-  never answered.
-- **The CLI did nothing on Linux and macOS when run through `npx mpug`** (or any
-  symlink) and exited with code 0.
-- **`mpug init`** wrote a `mock.config.js` that failed to load
-  (`MP-CONFIG-007`) in projects with `"type": "module"`, such as Vite templates,
-  and in Deno.
 - **Security.** `mpug open` and `mpug login` no longer pass a URL through
   `cmd`, where a crafted `.mockingpug/project.json` could run a command; project
   ids are validated (`MP-CONFIG-023`) and only `http(s)` addresses are opened.
@@ -239,6 +151,105 @@ not regenerated. To keep a copy, export a snapshot from the devtools panel first
 - **Docs**: the React, Vue and React Native guides pass `routes`; `kind: "handler"`
   is described as not implemented; body validation, GraphQL and hidden fields,
   and `bypass` in Next.js are described as they work.
+
+## [2.0.1] - 2026-12-30
+
+Fixes for the first steps with the package. Nothing else changes: the `mock/`
+folder, the generated data and the API stay as they are, so updating is safe.
+
+### Fixed
+
+- **`npx mpug` did nothing on Linux and macOS** and still exited with code 0. If
+  CI runs `npx mpug doctor`, including `--assert-prod-safe <dir>`, that step
+  checked nothing until now and may fail after the update: the problem it reports
+  was there before.
+- **A page could stay on "Loading…" forever** in development with
+  `<MockProvider>` under React StrictMode, which Vite templates turn on, or after
+  a hot reload. Requests sent while the page was mounting never got an answer.
+- **`mpug init` wrote a config that failed to load** (`MP-CONFIG-007`, "module is
+  not defined") in projects with `"type": "module"`, such as Vite templates, and
+  in Deno. `init` never overwrites an existing config, so if you already have a
+  broken one, open `mock.config.js` and replace `module.exports = {` with
+  `export default {`.
+
+## [2.0.0]
+
+Endpoints are now described separately from data tables ("шов 1"), and the
+package can sync a schema with MockingPug Cloud. **Breaking:** the `mock/`
+layout and config change — run `npx mpug migrate` to convert an existing
+project.
+
+### Breaking
+
+- **New `mock/` layout.** Data tables live in `mock/tables/<table>.json`
+  (just `{ amount, data, fixtures?, literal? }`); endpoints live in
+  `mock/routes/<group>.json`. The legacy `mock/api/<entity>/schema.json`
+  (table + implicit REST) still works, but `mpug migrate` converts it to the
+  new layout (GET → `list`/`one`, create/update/delete → `mutation`).
+- **A `mock/tables/` table has no implicit URL.** A table referenced by no
+  route is *internal* — generated and usable in relations/includes, but not
+  served. Legacy `mock/api/` tables keep their auto-CRUD.
+- **`bypass` moved from the table to the endpoint** (`migrate` carries it
+  across).
+
+### Added
+
+- **Endpoint model (`Route`)** in the browser-safe core: `list`, `one`,
+  `mutation` (a method map — responds `200`, doesn't write; real writes are
+  `action`, coming next), `static`, and opaque `action`/`handler`. Path
+  params (`:id`), `where` bindings (`:param` / `?query` / literal / array /
+  `$literal`), `select` projection, one-level `include`, per-endpoint
+  `sort`/`paginate`/`filterable`/`searchable`. `matchRoute`/`executeRoute`
+  are the shared engine both transports and the cloud build on.
+- **`mpug migrate`** — converts a legacy project to `tables/` + `routes/`.
+- **Cloud sync: `mpug login` / `link` / `pull`.** `pull` mirrors the
+  published schema 1:1 (writes + removes to match cloud; `handlers/`, custom
+  generators and `mock.config.js` are out of scope); `link` uploads existing
+  local mocks to the project draft (or pulls when there are none);
+  `--no-push` / `--force` / `--watch` / `--version` / `--project` /
+  `MOCKINGPUG_TOKEN`.
+- **doctor validates endpoints** (`MP-ROUTE-*`): unknown tables/fields,
+  path/method conflicts, bad includes, unused path params, invalid
+  `mutation` JSON, non-positive paginate limits.
+- **OpenAPI/docs are generated from endpoints**: responses reflect
+  `select` + `include`, fields no endpoint returns become `writeOnly`,
+  `mutation` request/response examples are documented.
+- **Nested objects in `data`**: a field value can be an object of sub-fields
+  (`"options": { "is_top": "boolean.0.15" }`), generated recursively; `select`
+  addresses leaves with a dotted path (`options.is_top`). No more fake 1:1
+  tables for value objects.
+- **Sort accepts the `-field` shorthand** (descending) alongside `field:desc`;
+  doctor validates a route's `sort` fields.
+- **`enum[...]` preserves literal types**: `enum[3600,86400]` yields numbers,
+  `enum[true,false]` booleans, `enum[ADMIN,USER]` strings.
+- **Correlated ref with renamed outputs**:
+  `{ "kind": "ref", "entity": "product", "fields": { "product_id": "id" } }`
+  maps target fields to renamed outputs from one picked record (no name
+  collisions).
+- **Nested `include` trees** (reverse form, capped at depth 3), and `include`
+  now resolves before `select` so a projected-away FK still joins.
+- **Literal-derived fields**: fields present in every `literal` record but
+  absent from `data` are inferred into the schema (typed by value).
+- **doctor** gains checks: custom-dictionary `max` capacity vs `amount`, and
+  mock routes shadowed by a real Next App Router handler.
+- **Dotted paths** in `select` and query filters address nested-object leaves
+  (`select: ["options.is_top"]`, `?options.is_top=true`).
+- **`composite` routes**: compose one response object from several table reads
+  (`shape: { slider: { from, sort }, banners: { from, where } }`; `first: true`
+  → a single object).
+- **`action` routes**: real writes — `insert`/`update`/`delete`/`increment`
+  effects (applied atomically) with `:param`/`?query`/`$body.*`/`$ref.*`/`$now`
+  bindings, then a `respond` (a query, a prior effect's `$ref`, or `status`+`body`).
+- **Configurable response envelope** (`response.envelope` + `listKey`):
+  `$payload`/`$meta` placeholders let the mock match a contract's exact body
+  shape (e.g. `{ data: { items: [...] }, meta, errors: [] }`).
+- **`mockingpug/vite`** virtual module now also exports `routes`.
+- **`data.<entity>.<field>!unique`** — 1:1 relations (identity mapping).
+
+### Changed
+
+- `mpug init` scaffolds the new `mock/{tables,routes,data}` layout.
+- Examples (Next.js, CRA, Vite) migrated to the endpoint format.
 
 ## [1.3.0]
 
