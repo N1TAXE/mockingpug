@@ -44,6 +44,8 @@ directory. Idempotent and non-destructive:
 
 - If `mock.config.js` already exists, it prints `already exists, nothing
   to do` and stops. It never overwrites your config.
+- The config uses `export default` in projects with `"type": "module"` and in
+  Deno, `module.exports` otherwise.
 - An example schema (`mock/api/example/schema.json`) is only added if
   `mock/api/` is completely empty, so running `init` in a project that
   already has real schemas doesn't clutter it.

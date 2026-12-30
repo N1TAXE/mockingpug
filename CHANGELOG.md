@@ -186,6 +186,9 @@ not regenerated. To keep a copy, export a snapshot from the devtools panel first
 
 - **The CLI did nothing on Linux and macOS when run through `npx mpug`** (or any
   symlink) and exited with code 0.
+- **`mpug init`** wrote a `mock.config.js` that failed to load
+  (`MP-CONFIG-007`) in projects with `"type": "module"`, such as Vite templates,
+  and in Deno.
 - **Security.** `mpug open` and `mpug login` no longer pass a URL through
   `cmd`, where a crafted `.mockingpug/project.json` could run a command; project
   ids are validated (`MP-CONFIG-023`) and only `http(s)` addresses are opened.
