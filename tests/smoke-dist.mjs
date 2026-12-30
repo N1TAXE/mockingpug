@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // `next/server` resolves only through a bundler (Next has no `exports` map), so do what Next's own does.
-register(`data:text/javascript,export const resolve = (s, c, next) => next(s === 'next/server' ? 'next/server.js' : s, c);`);
+register('data:text/javascript,' + encodeURIComponent(`export const resolve = (s, c, next) => next(s === 'next/server' ? 'next/server.js' : s, c);`)); // encoded: Node 20 cuts a data URL at `?`
 
 const { exports } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8'));
 const entries = {};
