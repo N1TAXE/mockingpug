@@ -23,7 +23,8 @@ npx mpug init
 This creates:
 
 - `mock.config.js`: the project config (safe to commit; see the
-  [config reference](/docs/reference/mock-config) for every field).
+  [config reference](/docs/reference/mock-config) for every field). It is
+  written as `export default` or `module.exports`, whichever your project loads.
 - `mock/tables/`: one JSON file per table — just its data.
 - `mock/routes/`: the API endpoints built from those tables (see
   [Endpoints](/docs/concepts/endpoints)).

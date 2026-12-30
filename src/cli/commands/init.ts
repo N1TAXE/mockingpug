@@ -1,11 +1,11 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { ok, type CommandResult } from '../commandResult.js';
-import { detectPackageManager, formatRunCommand } from '../packageManager.js';
+import { detectPackageManager, formatRunCommand, type PackageManager } from '../packageManager.js';
 
-const CONFIG_TEMPLATE = `// See mockingpug's docs for the full list of options.
-module.exports = {
+const configTemplate = (esm: boolean) => `// See mockingpug's docs for the full list of options.
+${esm ? 'export default' : 'module.exports ='} {
   dir: 'mock',
   seed: 'mockingpug',
   persist: {
@@ -42,6 +42,28 @@ const EXAMPLE_ROUTES = `${JSON.stringify(
 )}\n`;
 
 /**
+ * Whether a `.js` file in `projectDir` is loaded as ESM. The nearest
+ * `package.json` decides, as in Node; without a `"type"` Node assumes
+ * CommonJS and Deno assumes ESM.
+ */
+function isEsmProject(projectDir: string, packageManager: PackageManager): boolean {
+  let type: unknown;
+  for (let dir = projectDir; ; dir = dirname(dir)) {
+    const file = join(dir, 'package.json');
+    if (existsSync(file)) {
+      try {
+        type = (JSON.parse(readFileSync(file, 'utf-8')) as { type?: unknown } | null)?.type;
+      } catch {
+        // Broken package.json: same as no "type".
+      }
+      break;
+    }
+    if (dirname(dir) === dir) break;
+  }
+  return type === 'module' || (type !== 'commonjs' && (packageManager === 'deno' || 'Deno' in globalThis));
+}
+
+/**
  * Scaffolds `mock.config.js` + the `mock/{tables,routes,data}` layout.
  * Idempotent and non-destructive: never overwrites an existing config, and
  * only drops in the example table + its routes when `mock/tables` is empty.
@@ -54,7 +76,8 @@ export async function init(projectDir: string): Promise<CommandResult> {
     return ok(['mock.config.js already exists, nothing to do.']);
   }
 
-  await writeFile(configPath, CONFIG_TEMPLATE, 'utf-8');
+  const packageManager = detectPackageManager(projectDir);
+  await writeFile(configPath, configTemplate(isEsmProject(projectDir, packageManager)), 'utf-8');
   messages.push('created mock.config.js');
 
   const mockDir = join(projectDir, 'mock');
@@ -73,7 +96,6 @@ export async function init(projectDir: string): Promise<CommandResult> {
     messages.push('added an example table (mock/tables/example.json) + its endpoints (mock/routes/example.json)');
   }
 
-  const packageManager = detectPackageManager(projectDir);
   messages.push(`detected package manager: ${packageManager} (from lockfile; defaults to npm if none found)`);
   messages.push(`next: ${formatRunCommand(packageManager, 'doctor')} to validate, then ${formatRunCommand(packageManager, 'generate')} to generate mock data`);
 

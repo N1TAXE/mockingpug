@@ -44,6 +44,8 @@ directory. Idempotent and non-destructive:
 
 - If `mock.config.js` already exists, it prints `already exists, nothing to
   do` and stops. It never overwrites your config.
+- The config uses `export default` in projects with `"type": "module"` and in
+  Deno, `module.exports` otherwise.
 - An example schema (`mock/api/example/schema.json`) is only added if
   `mock/api/` is completely empty, so running `init` in a project that
   already has real schemas (like this repo's `mock/api/user`,
@@ -258,10 +260,11 @@ module.exports = {
 };
 ```
 
-CommonJS (`module.exports`) works out of the box regardless of your
-project's own module type, since mockingpug loads this file via a plain
-dynamic `import()` and Node's CJS/ESM interop handles the rest. An ESM
-`export default {...}` also works if your project has `"type": "module"`.
+The syntax follows your project's module type, like any other `.js` file. Use
+`module.exports = {...}` by default, and `export default {...}` if your
+`package.json` has `"type": "module"` (Vite templates do) or you run the CLI
+with Deno. The wrong one fails with `MP-CONFIG-007`. `mpug init` picks the right
+one for you.
 
 ## Logs and errors
 
