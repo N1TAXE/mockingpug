@@ -59,12 +59,12 @@ and failures, applied to every request this Route Handler answers, same as
 the file watcher, see below) changes `runtime` values too, but see
 `<MockDevtools>` below for a live toggle without a restart.
 
-Per-entity `bypass` (either the schema-level flag or the runtime
-`bypass()`/`unbypass()` calls documented in `react/README.md`) is **React/MSW-specific**
-and has no effect here: a Next.js Route Handler *is* the real server
-endpoint, there's no upstream request to "pass through" to. Use the
-`rewrites()` recipe below instead to route a specific real backend path
-around the mock entirely.
+`bypass: true` on an endpoint or a table forwards its requests to `target` from
+`mock.config.js`; without `target` the mock answers and a warning is logged.
+The runtime `bypass()`/`unbypass()` calls documented in `react/README.md` are
+**React/MSW-specific** and have no effect here: a Next.js Route Handler *is*
+the real server endpoint, there's no upstream request to "pass through" to.
+Use the `rewrites()` recipe below to route a path around the mock entirely.
 
 ## 4. The catch-all Route Handler
 
@@ -134,8 +134,8 @@ explicitly if `mock.config.js` sets a different one. It gives you:
   `updateRecord()` a real `PUT`/`PATCH` uses, bypassing
   `runtime.errorRate`/`delay` (this is a devtools action on the data, not
   a request your app is making). Only existing records can be edited this
-  way (matched by `.id`); adding/removing array entries in the textarea has
-  no effect. Each record also has its own "Copy as curl" button (only shown
+  way (matched by `.id`); adding/removing array entries is refused with a
+  message. Each record also has its own "Copy as curl" button (only shown
   when it has a resolvable `.id`), copying a ready-to-run
   `curl -X GET '...'` for that exact record's URL — built client-side from
   `window.location.origin` + `baseUrl` + the id, no extra devtools route.
@@ -247,7 +247,8 @@ export const DELETE = async (request: Request, routeCtx: NextRouteContext) => (a
 
 `shouldMock(request)` (defaults to `process.env.MOCK_MODE === 'mock'`)
 decides per request; `false` forwards method/query/headers (minus
-hop-by-hop ones)/body to `target` and returns the response as-is. This is
+hop-by-hop ones)/body to `target` and returns the response as-is (redirects
+included, they aren't followed). This is
 a **convenience, not a transparent API gateway replacement**: extra hop,
 buffered (non-streaming) body, plain pass-through only — verify auth
 headers/cookies/large payloads against your specific backend before
@@ -334,8 +335,8 @@ changes, nothing crashes either way.
 ## Known limitations
 
 - **No serverless-specific handling.** Every mutating request
-  (`POST`/`PUT`/`PATCH`/`DELETE`) with `persist.adapter: 'file'` writes
-  synchronously to `.mockingpug/db`. On a platform without a persistent
+  (`POST`/`PUT`/`PATCH`/`DELETE`) with `persist.adapter: 'file'` rewrites the
+  table's file in `.mockingpug/db` before it answers. On a platform without a persistent
   filesystem between invocations (most serverless hosts), those writes
   won't survive the next cold start. Use `persist.adapter: 'memory'` there
   if persistence across requests isn't required, or accept that `'file'`

@@ -27,5 +27,4 @@ that's a usage safeguard, not a vulnerability in the traditional sense.
 
 ## Supported Versions
 
-This project is pre-1.0. Security fixes are made against the latest
-published version only.
+Security fixes are made against the latest published version only.

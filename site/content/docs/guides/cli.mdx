@@ -64,8 +64,9 @@ npx mpug doctor --assert-prod-safe <build-output-dir>
 
 Validates every schema under `mock/api/**` **without touching the store**:
 unknown generator types (with a "did you mean" suggestion on typos),
-missing/malformed `amount`/`data`, broken `data.*` cross-entity references,
-and unresolvable dependency cycles. If `persist.adapter: 'file'`, it also
+missing/malformed `amount`/`data`, broken `data.*` cross-entity references
+(down to the field name), and unresolvable dependency cycles: a schema
+`generate` would stop on fails here too. If `persist.adapter: 'file'`, it also
 checks for orphaned entities: data left in `.mockingpug/db` whose schema
 no longer exists. It also warns when an entity's `amount` or an
 `array[type].N` exceeds `limits.maxAmount`/`limits.maxArrayDepth`, a
@@ -203,7 +204,9 @@ split format:
   data; real writes are `action`, coming later). A table `bypass` is copied
   onto every generated endpoint.
 
-Then it removes the migrated `mock/api/` folders. It never overwrites an
+Then it removes each migrated `schema.json` and the folders that are empty
+after that; any other file of yours stays, with a note. Two folders with the same
+entity name stop the whole command before it writes anything. It never overwrites an
 existing `tables/<e>.json` or `routes/<e>.json` (those entities are skipped
 with a warning), so re-running is safe. Default is a dry-run; pass `--yes` to
 actually write and delete.
@@ -222,8 +225,8 @@ npx mpug login
 ```
 
 Device auth: opens the browser, you approve, and the token
-(`mp_cli_…`) is written to your user config (`~/.config/mockingpug/auth.json`),
-never the repo. In CI, set `MOCKINGPUG_TOKEN` (`mp_ci_…`) instead — it takes
+(`mp_cli_…`) is written to your user config (`~/.config/mockingpug/auth.json`,
+readable only by you), never the repo. In CI, set `MOCKINGPUG_TOKEN` (`mp_ci_…`) instead — it takes
 priority over the config file.
 
 ### `link`

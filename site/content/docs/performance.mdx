@@ -62,7 +62,11 @@ exists partly to keep this from becoming a real problem in practice today.
 
 ## File I/O and serverless
 
-`persist.adapter: 'file'` writes are synchronous today. On a platform
+With `persist.adapter: 'file'`, a write replaces the whole file of its table (a
+temporary file, then a rename, so an interrupted write can't corrupt it).
+Writes are asynchronous but go one at a time: requests that change data wait
+for each other within one process. Two processes writing to the same
+`.mockingpug/db` are not coordinated. On a platform
 without a persistent filesystem between invocations (most serverless
 hosts), those writes simply won't survive the next cold start. Use
 `persist.adapter: 'memory'` there if you don't need mutations to persist

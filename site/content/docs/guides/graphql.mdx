@@ -21,7 +21,7 @@ npm install graphql
 For every table, the schema gains:
 
 - an object type (`User`, `BlogPost`, …) — scalar fields typed from the DSL;
-  bare relations become a nested list (`posts: [Post!]`); nested objects stay
+  bare relations become a nested list (`posts: [Post!]`), at any depth; nested objects stay
   as an opaque `JSON` scalar.
 - `Query.<entity>(id: String!)` — one record by id (`null` if missing).
 - `Query.<entity>s(where, sort, q, page, limit, offset, cursor)` — the list,
@@ -40,7 +40,7 @@ one `ctx`, so both hit the same store:
 import { setupMockWorker } from 'mockingpug/vue'; // or build the worker yourself
 import { createGraphQLHandler } from 'mockingpug/graphql';
 
-const ctx = { schemas, store, seed, pagination, customDictionaries };
+const ctx = { schemas, routes, store, seed, pagination, customDictionaries };
 const worker = await setupMockWorker(ctx, '/api'); // REST at /api/*
 worker.use(createGraphQLHandler(ctx));             // GraphQL at /graphql
 ```
@@ -74,6 +74,13 @@ export async function POST(request: Request) {
 
 ## Limitations (first cut)
 
+- **Hidden fields are readable.** GraphQL is built from your tables, not from
+  your endpoints: it ignores `mock/routes`, so a field no endpoint `select`s
+  (a `password`, say) can still be queried, and tables without endpoints are
+  exposed too. Don't enable GraphQL where that matters.
+- Table names must stay distinct after conversion to GraphQL names. `user` next
+  to `users`, `blog-post` next to `blog_post`, or a table called `query` gives
+  an `MP-GQL-001` error that names both; rename one of them.
 - Nested `object` fields and mixed `conditional` fields surface as the opaque
   `JSON` scalar (no sub-field selection on them).
 - No per-request bypass or runtime latency/error injection through GraphQL —

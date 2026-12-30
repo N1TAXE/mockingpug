@@ -74,8 +74,8 @@ export default defineConfig({
 
 ```ts
 // src/mocks/schemas.ts
-import { schemas, customDictionaries } from 'virtual:mockingpug/schemas';
-export { schemas, customDictionaries };
+import { schemas, routes, customDictionaries } from 'virtual:mockingpug/schemas';
+export { schemas, routes, customDictionaries };
 ```
 
 The plugin scans `mock/api/**`/`mock/data/**` at build/dev time (the same
@@ -100,6 +100,7 @@ export const schemas = {
 };
 
 export const customDictionaries = { role: roleDictionary };
+export const routes = undefined; // or `[...ordersRoutes]`, imported from your mock/routes/*.json
 ```
 
 Use this if you're not on Vite (CRA, plain webpack, etc.): one import per
@@ -135,7 +136,7 @@ root as usual; this only applies to `react-scripts`.
 // src/mocks/browser.ts
 import { setupWorker } from 'msw/browser';
 import { MemoryStoreAdapter, generateAll, createMockHandlers } from 'mockingpug/react';
-import { schemas, customDictionaries } from './schemas'; // from option A or B above
+import { schemas, routes, customDictionaries } from './schemas'; // from option A or B above
 
 export async function startMocking() {
   const store = new MemoryStoreAdapter();
@@ -143,6 +144,7 @@ export async function startMocking() {
 
   const ctx = {
     schemas,
+    routes,
     store,
     seed: 'my-app',
     customDictionaries,
@@ -159,6 +161,11 @@ export async function startMocking() {
   await worker.start({ onUnhandledRequest: 'bypass' });
 }
 ```
+
+Pass `routes` along with `schemas`: without it every table gets a full CRUD,
+and fields your endpoints hide with `select` show up in responses. With no
+`mock/routes` files (option B on a legacy `mock/api` project) leave it out.
+If `mock.config.js` sets `response`, pass that too (`response: mockConfig.response`).
 
 ```tsx
 // src/main.tsx (Vite)
@@ -246,12 +253,12 @@ Hidden when `mock.config.js`'s `docs.enabled` is `false` (defaults `true`):
 // src/mocks/browser.tsx
 import { setupWorker } from 'msw/browser';
 import { MemoryStoreAdapter, generateAll, createMockHandlers, MockProvider, MockDevtools } from 'mockingpug/react';
-import { schemas, customDictionaries } from './schemas';
+import { schemas, routes, customDictionaries } from './schemas';
 
 export async function createMockingpug() {
   const store = new MemoryStoreAdapter();
   await generateAll(schemas, store, { seed: 'my-app', customDictionaries });
-  const ctx = { schemas, store, seed: 'my-app', customDictionaries, pagination: { /* ...same as step 4 */ } };
+  const ctx = { schemas, routes, store, seed: 'my-app', customDictionaries, pagination: { /* ...same as step 4 */ } };
   const worker = setupWorker(...createMockHandlers(ctx, '/api'));
   // Started here, not left to <MockProvider> alone: <App> below is a child
   // of <MockProvider>, and child effects commit *before* the parent's on

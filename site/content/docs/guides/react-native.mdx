@@ -40,12 +40,24 @@ import 'react-native-url-polyfill/auto';
 import 'fast-text-encoding';
 
 import { MemoryStoreAdapter, generateAll, setupNativeMocks } from 'mockingpug/native';
-import { schemas, customDictionaries, mockConfig } from './mock/.generated/schemas';
+import { schemas, routes, customDictionaries, mockConfig } from './mock/.generated/schemas';
 
 if (__DEV__) {
   const store = new MemoryStoreAdapter();
   await generateAll(schemas, store, { seed: mockConfig.seed, customDictionaries });
-  setupNativeMocks({ schemas, store, seed: mockConfig.seed, customDictionaries, pagination: mockConfig.pagination }, mockConfig.baseUrl);
+  setupNativeMocks(
+    {
+      schemas,
+      routes, // your mock/routes — without it every table gets a full CRUD and `select` hides nothing
+      store,
+      seed: mockConfig.seed,
+      customDictionaries,
+      pagination: mockConfig.pagination,
+      response: mockConfig.response,
+      runtime: mockConfig.runtime,
+    },
+    mockConfig.baseUrl,
+  );
 }
 ```
 
@@ -54,8 +66,8 @@ route handles falls through to the real network (`onUnhandledRequest: 'bypass'`)
 
 <Callout title="Absolute URLs on React Native">
 React Native's `fetch` needs absolute URLs, so set `baseUrl` in `mock.config.js`
-to your API's real origin (e.g. `https://api.example.com`) and call the same
-paths your app already calls.
+to your API's real address (e.g. `https://api.example.com` or
+`https://api.example.com/v1`) and call the same paths your app already calls.
 </Callout>
 
 ## Keeping mocks out of production

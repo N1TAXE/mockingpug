@@ -15,19 +15,20 @@ if you don't want a devtools panel.
 ```tsx title="src/mocks/browser.tsx"
 import { setupWorker } from 'msw/browser';
 import { MemoryStoreAdapter, generateAll, createMockHandlers } from 'mockingpug/react';
-import { schemas, customDictionaries } from './schemas';
+import { schemas, routes, customDictionaries } from './schemas';
 
 export async function createMockingpug() {
   const store = new MemoryStoreAdapter();
   await generateAll(schemas, store, { seed: 'my-app', customDictionaries });
   const ctx = {
     schemas,
+    routes,
     store,
     seed: 'my-app',
     customDictionaries,
     pagination: {
       strategy: 'page' as const,
-      params: { page: 'page', limit: 'limit', offset: 'offset', cursor: 'cursor' },
+      params: { page: 'page', limit: 'limit', offset: 'offset', cursor: 'cursor', groupBy: 'groupBy', limitPerGroup: 'limitPerGroup' },
       defaultLimit: 20,
       maxLimit: 100,
       envelope: true,
@@ -106,7 +107,8 @@ A floating collapsed button that expands into a settings panel with:
   on and handing it to a teammate, instead of describing "seed it like
   this" in words. An entity name in the file that doesn't match a current
   schema is silently skipped (no create-arbitrary-entity support here);
-  invalid JSON shows an inline error instead of failing silently.
+  a file that isn't a snapshot is rejected as a whole, with an inline error and
+nothing changed.
 
 A text filter above the entity list narrows it by name (case-insensitive
 substring match) — useful once a real project has dozens of entities. The
@@ -131,12 +133,13 @@ need to retype the whole record), bypassing `runtime.errorRate`/`delay` —
 this is a devtools action on the data, not a request your app is making.
 An edited record survives the same things a manual `PUT` does (schema
 field additions, `amount` shrinking with `_seed: false` protection), but
-**not** a later change to that field's generator type — if you need a
+**not** a later change to that field's generator type or of `seed` — if you need a
 value that's fixed no matter what else changes in the schema, use
 [`fixtures`](/docs/concepts/schema-dsl#fixtures) instead. The cross icon
 next to it discards the edit without saving. Only existing records can be
-edited this way (matched by `.id`); adding or removing array entries in the
-textarea has no effect, use `POST`/`DELETE` (or the reset button) for that.
+edited this way (matched by `.id`); adding or removing array entries, or
+changing an `.id`, is refused with a message — use `POST`/`DELETE` (or the
+reset button) for that.
 
 In the read-only view, each record has its own "Copy as curl" button (only
 shown for records with a resolvable `.id`), which copies a ready-to-run
@@ -254,6 +257,10 @@ a context directly:
   false }`) for exactly that method+pathname. See [§ per-request bypass for
   Next.js](#per-request-bypass-for-nextjs) below.
 
+A write to this API from another site's page (an `Origin` that isn't the host
+you address) gets a `403`, so an open website can't reset your mocks. Requests
+without `Origin`, such as `curl`, work as before.
+
 Same panel, same "Mock Data" list page/draggable floating record windows,
 same editable JSON viewer, same request log, same one-shot fail/delay
 override and Export/Import snapshot controls, and the same per-record
@@ -300,8 +307,9 @@ rather than failing the request outright.
 The forwarding itself reuses the same method/header/body pass-through
 `createProxyHandler()` already does (see the [Next.js
 guide](/docs/guides/nextjs)) — same caveats apply: buffers the whole
-request/response body, strips hop-by-hop headers, and is a convenience,
-not a transparent replacement for a real API gateway.
+request/response body, strips hop-by-hop headers, passes redirects back
+instead of following them, and is a convenience, not a transparent
+replacement for a real API gateway.
 
 <Callout type="warn" title="errorRate: 1 can hide the panel itself">
 The devtools sub-API (`{baseUrl}/__mockingpug/*`, every request the panel

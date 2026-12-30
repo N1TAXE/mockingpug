@@ -39,12 +39,21 @@ import App from './App.vue';
 async function bootstrap() {
   if (import.meta.env.DEV) {
     const { MemoryStoreAdapter, generateAll, setupMockWorker } = await import('mockingpug/vue');
-    const { schemas, customDictionaries, mockConfig } = await import('virtual:mockingpug/schemas');
+    const { schemas, routes, customDictionaries, mockConfig } = await import('virtual:mockingpug/schemas');
 
     const store = new MemoryStoreAdapter();
     await generateAll(schemas, store, { seed: mockConfig.seed, customDictionaries });
     await setupMockWorker(
-      { schemas, store, seed: mockConfig.seed, customDictionaries, pagination: mockConfig.pagination },
+      {
+        schemas,
+        routes, // your mock/routes — without it every table gets a full CRUD and `select` hides nothing
+        store,
+        seed: mockConfig.seed,
+        customDictionaries,
+        pagination: mockConfig.pagination,
+        response: mockConfig.response,
+        runtime: mockConfig.runtime,
+      },
       mockConfig.baseUrl,
     );
   }
@@ -54,7 +63,8 @@ async function bootstrap() {
 bootstrap();
 ```
 
-Now `fetch('<baseUrl>/user')` returns generated data. A request no route
+Now `fetch('<baseUrl>/user')` returns generated data if you have an
+endpoint for it in `mock/routes` (or a legacy `mock/api/user` table). A request no route
 handles passes through to the real network.
 
 ## Keeping mocks out of production

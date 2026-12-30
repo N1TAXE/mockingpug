@@ -54,8 +54,8 @@ export default defineConfig({
 ```
 
 ```ts title="src/mocks/schemas.ts"
-import { schemas, customDictionaries } from 'virtual:mockingpug/schemas';
-export { schemas, customDictionaries };
+import { schemas, routes, customDictionaries } from 'virtual:mockingpug/schemas';
+export { schemas, routes, customDictionaries };
 ```
 
 The plugin scans `mock/api/**`/`mock/data/**` at build/dev time and exposes
@@ -69,9 +69,12 @@ module, since it can't be resolved on disk:
 
 ```ts title="src/mockingpug-virtual.d.ts"
 declare module 'virtual:mockingpug/schemas' {
-  import type { CustomDictionaryEntry, EntitySchema } from 'mockingpug';
+  import type { CustomDictionaryEntry, EntitySchema, Route } from 'mockingpug';
+  import type { MockConfig } from 'mockingpug/cli';
   export const schemas: Record<string, EntitySchema>;
+  export const routes: Route[];
   export const customDictionaries: Record<string, CustomDictionaryEntry[]>;
+  export const mockConfig: MockConfig;
 }
 ```
 
@@ -89,6 +92,7 @@ export const schemas = {
 };
 
 export const customDictionaries = { role: roleDictionary };
+export const routes = undefined; // or `[...ordersRoutes]`, imported from your mock/routes/*.json
 ```
 
 Use this if you're not on Vite (CRA, plain webpack, etc.): one import per
@@ -126,7 +130,7 @@ doesn't understand `package.json`'s `exports` map. You'll need
 ```ts title="src/mocks/browser.ts"
 import { setupWorker } from 'msw/browser';
 import { MemoryStoreAdapter, generateAll, createMockHandlers } from 'mockingpug/react';
-import { schemas, customDictionaries } from './schemas'; // from option A or B above
+import { schemas, routes, customDictionaries } from './schemas'; // from option A or B above
 
 export async function startMocking() {
   const store = new MemoryStoreAdapter();
@@ -134,12 +138,13 @@ export async function startMocking() {
 
   const ctx = {
     schemas,
+    routes,
     store,
     seed: 'my-app',
     customDictionaries,
     pagination: {
       strategy: 'page' as const,
-      params: { page: 'page', limit: 'limit', offset: 'offset', cursor: 'cursor' },
+      params: { page: 'page', limit: 'limit', offset: 'offset', cursor: 'cursor', groupBy: 'groupBy', limitPerGroup: 'limitPerGroup' },
       defaultLimit: 20,
       maxLimit: 100,
       envelope: true,
@@ -150,6 +155,11 @@ export async function startMocking() {
   await worker.start({ onUnhandledRequest: 'bypass' });
 }
 ```
+
+Pass `routes` along with `schemas`: without it every table gets a full CRUD,
+and fields your endpoints hide with `select` show up in responses. With no
+`mock/routes` files (option B on a legacy `mock/api` project) leave it out.
+If `mock.config.js` sets `response`, pass that too (`response: mockConfig.response`).
 
 ```tsx title="src/main.tsx (Vite)"
 async function bootstrap() {

@@ -43,12 +43,14 @@ for the file watcher, see below) changes `runtime` values too, but see
 [Devtools → Next.js](/docs/guides/devtools) for a live toggle without a
 restart.
 
-Per-entity `bypass` (either the schema-level flag or the runtime
-`bypass()`/`unbypass()` calls documented in the [React guide](/docs/guides/react))
-is **React/MSW-specific** and has no effect here: a Next.js Route Handler
-*is* the real server endpoint, so there's no upstream request to "pass
-through" to. Use the `rewrites()` recipe below instead to route a specific
-real backend path around the mock entirely.
+`bypass: true` on an endpoint or a table forwards its requests to
+[`target`](/docs/reference/mock-config#target) from `mock.config.js`. A Next.js
+Route Handler *is* the real server endpoint, so there's no upstream request to
+"pass through" to: without `target` the mock answers and a warning is logged.
+The runtime `bypass()`/`unbypass()` calls documented in the
+[React guide](/docs/guides/react) are React/MSW-specific and have no effect
+here. To route a path around the mock entirely, use the `rewrites()` recipe
+below.
 
 ## 4. The catch-all Route Handler
 
@@ -103,13 +105,18 @@ For defense-in-depth (in case `rewrites()` isn't wired up everywhere, or
 the route somehow ships in a build where it shouldn't), guard the handlers
 themselves:
 
-```ts
+```ts title="app/api/[[...mock]]/route.ts"
+import { createNextRouteHandlers, type NextRouteContext } from 'mockingpug/next';
+
+const mock = createNextRouteHandlers();
+
 export const GET = async (request: Request, routeCtx: NextRouteContext) => {
   if (process.env.MOCK_MODE !== 'mock') {
     return new Response('Not Found', { status: 404 });
   }
-  return (await handlersPromise).GET(request, routeCtx);
+  return mock.GET(request, routeCtx);
 };
+// …and the same for POST, PUT, PATCH, DELETE
 ```
 
 `mockingpug` does not exclude this route from your production build for
@@ -145,7 +152,8 @@ For every request, `createProxyHandler()` calls `shouldMock(request)`
 `rewrites()` recipe uses) — `true` answers from the mock exactly like
 `createNextHandlers()` would, `false` forwards the method, query string,
 headers (minus hop-by-hop ones like `host`/`connection`), and body to
-`target`, and returns the response as-is.
+`target`, and returns the response as-is. Redirects are passed back to the
+client, not followed, and a path with a `..` segment is refused with `400`.
 
 This is a documented **convenience, not a transparent API gateway
 replacement**: it adds an extra hop through the Next.js server, buffers
@@ -238,7 +246,9 @@ way you'd flip `MOCK_MODE` in Recipe A.
 `getMockContext()` watches your resolved mock dir and `mock.config.js`
 (`node:fs`'s recursive `watch()`). Editing a schema while `next dev` is
 running invalidates the cached context automatically, so the next request
-picks it up without a manual restart. This is best-effort: some
+picks it up without a manual restart, `mock.config.js` included. If the edit
+breaks something, requests fail until you fix it, then recover on their own.
+This is best-effort: some
 platforms/filesystems don't support recursive watching (older Linux
 kernels, some network filesystems); if that's the case here, watching is
 silently skipped and you're back to restarting the dev server, but nothing
@@ -247,8 +257,8 @@ crashes either way.
 ## Known limitations
 
 **No serverless-specific handling.** Every mutating request
-(`POST`/`PUT`/`PATCH`/`DELETE`) with `persist.adapter: 'file'` writes
-synchronously to `.mockingpug/db`. On a platform without a persistent
+(`POST`/`PUT`/`PATCH`/`DELETE`) with `persist.adapter: 'file'` rewrites the
+table's file in `.mockingpug/db` before it answers. On a platform without a persistent
 filesystem between invocations (most serverless hosts), those writes won't
 survive the next cold start. Use `persist.adapter: 'memory'` there if
 persistence across requests isn't required, or accept that `'file'`

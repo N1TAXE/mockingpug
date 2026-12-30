@@ -60,12 +60,15 @@ Path to the folder holding `api/` and `data/` subfolders, relative to
 Any string or number. Every generated value is a pure function of
 `(seed, entity, index, fieldName)`: changing the seed reshuffles the
 entire dataset; keeping it fixed reproduces the exact same dataset on any
-machine.
+machine. The next `generate` (or dev-server start) after a change regenerates
+the stored records, except those you created through the API; see
+[Reconciliation](/docs/concepts/reconciliation-and-storage#how-reconciliation-decides-what-changed).
 
 ### `baseUrl`
 
 The path prefix `mockingpug/react` and `mockingpug/next` mount entities
-under, e.g. `/api/user` for entity `user` with the default `/api`.
+under, e.g. `/api/user` for entity `user` with the default `/api`. An absolute
+URL works too, with or without a path (`https://api.example.com/v1`).
 
 ### `persist.adapter`
 
@@ -97,7 +100,8 @@ runtime.
 ### `runtime.errorRate` / `runtime.delay`
 
 Synthetic latency/failure injection, applied identically by
-`mockingpug/react` and `mockingpug/next` at the start of every request:
+`mockingpug/react` and `mockingpug/next` at the start of every request, for every
+kind of endpoint:
 
 - `delay` (ms): `await`ed before any real work happens.
 - `errorRate` (`[0, 1]`): the probability that a request throws an

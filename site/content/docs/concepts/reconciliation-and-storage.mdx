@@ -15,7 +15,8 @@ mockingpug ships two `StoreAdapter` implementations:
   `.mockingpug/db/<entity>.json` (`{ meta, records }`). This is the default
   for the CLI and `mockingpug/next`, so mutations made while testing
   (`POST`/`PUT`/`DELETE`) and the dataset itself survive between `next dev`
-  restarts.
+  restarts. Files are replaced atomically; writes are queued within one
+  process, not between several.
 
 Configured via `mock.config.js`'s `persist.adapter: 'memory' | 'file'`; see
 [Reference → mock.config.js](/docs/reference/mock-config).
@@ -33,7 +34,8 @@ Configured via `mock.config.js`'s `persist.adapter: 'memory' | 'file'`; see
 Each entity's stored metadata includes a **fingerprint**, a stable hash of
 its `data` block (field names + generator types, independent of key
 order) plus the content of any `mock/data/*.json` custom dictionary a
-field references, direct or nested inside `array`/`conditional`. Before
+field references, direct or nested inside `array`/`conditional`/nested
+objects. Before
 regenerating anything, mockingpug compares the old
 fingerprint's per-field hashes against the current schema and produces a
 plan covering exactly these cases, only doing the work each one requires:
@@ -42,14 +44,16 @@ plan covering exactly these cases, only doing the work each one requires:
 |---|---|
 | New entity (no prior fingerprint) | Full generation of `amount` records. |
 | Unchanged schema, unchanged `amount` | **Skipped entirely**: not even re-read/re-hashed beyond the cheap fingerprint comparison. Reported as `skipped` in the CLI's `generate` output. |
+| `seed` changed | Every generated record is regenerated in place, with the same `number.increment` ids. Records created through the API are untouched. A store written before 2.1.0 doesn't know its seed: the first run only records it, and later changes apply. |
 | `amount` increased | Existing records untouched; new records appended, continuing `number.increment` counters past the current max (not restarting at 1). |
 | `amount` decreased | Generated (`_seed: true`) records are trimmed from the end first; only if that's not enough does trimming touch manually-created records. |
+| Records or values disappeared from a table that others reference (it shrank, or the referenced field was regenerated) | Generated references to the values that are gone are picked again. References broken by your own `DELETE` are left alone, since testing that may be the point. |
 | Field added | Only the new field is generated and added to every existing record; other fields are untouched. |
 | Field removed | The key is deleted from every existing record; nothing else regenerated. |
-| Field's generator type changed | Only that field is regenerated on every existing record it applies to (same seed, so still deterministic per record) — except records covered by a [fixture](/docs/concepts/schema-dsl#fixtures), whose fixed fields are reapplied afterward regardless. |
+| Field's generator type changed | Only that field is regenerated on every existing record it applies to (same seed, so still deterministic per record) — except records covered by a [fixture](/docs/concepts/schema-dsl#fixtures), whose fixed fields are reapplied afterward regardless. `slugify` and conditional fields that depend on it are recomputed too. |
 | A referenced custom dictionary's *content* changed (values edited in `mock/data/<name>.json`, spec/field itself untouched) | Same as a generator type change: only the field(s) using that dictionary are regenerated. |
-| A [multi-pick](/docs/concepts/relations-and-generation#correlated-multi-field-pick)'s field list changed | Treated the same as any field's spec changing: re-picked on every existing record. If the list *shrank*, the now-dropped projected key isn't retroactively deleted from existing records — only newly generated ones skip it; run `mpug reset`/`prune` for a clean slate. |
-| `fixtures` added, removed, or edited | Reapplied positionally onto records 0..`fixtures.length - 1` after every other step. |
+| A [multi-pick](/docs/concepts/relations-and-generation#correlated-multi-field-pick)'s field list changed | Treated the same as any field's spec changing: re-picked on every existing record, and keys no longer in the list are deleted. |
+| `fixtures` added, removed, or edited | Reapplied positionally onto records 0..`fixtures.length - 1` after every other step. A field that is no longer pinned goes back to its generated value. |
 | `literal` added, removed, or edited | Whole records 0..`literal.length - 1` are replaced verbatim (not patched) with the `literal` entries, both before increment-counter seeding and again after every other step. If `literal` shrank, positions no longer covered are regenerated fresh instead of keeping stale literal content. |
 | Any combination of the above at once | Applied in this order: place literal records → shrink → remove fields → change/add fields → grow → reapply literal records → reapply fixtures. |
 | Schema deleted entirely (entity still in the store) | Reported as an **orphan**: data left behind with no corresponding schema. Not deleted automatically; see `mpug prune` in the [CLI guide](/docs/guides/cli). |
@@ -68,6 +72,9 @@ specifically so manual test data isn't silently deleted by a schema change
 elsewhere. This is only trim protection, though: a manually-created
 record's *fields* are still regenerated like any other record's if their
 generator type changes later.
+
+Editing a *generated* record with `PUT`/`PATCH` doesn't make it manual: changing
+`seed`, or the generator of the edited field, overwrites the edit.
 
 If you need specific field values to stay fixed no matter what else
 changes in the schema, that's a stronger guarantee than "survives

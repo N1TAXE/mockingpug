@@ -28,7 +28,8 @@ API surface**, whether through a config mistake or a deploy mistake.
   reference) and fails the build if found. See
   [CLI → doctor](/docs/guides/cli#doctor). It's a best-effort static grep,
   not a guarantee against a sufficiently mangled minified bundle hiding the
-  string. Treat it as a safety net, not the only line of defense.
+  string. It also fails when there is nothing to check (a missing or empty
+  directory). Treat it as a safety net, not the only line of defense.
 
 ## Path traversal
 
@@ -53,11 +54,17 @@ style), not just "normal input" tests.
 
 ## Body validation on mutation endpoints
 
-`POST`/`PUT`/`PATCH` bodies are merged against the entity's schema shape:
-fields that don't correspond to anything in the schema don't get silently
-absorbed into the stored record and echoed back to every other client via
-`GET`. Internal bookkeeping fields (`_seed`, `_index`) can never be set
-via a request body, regardless of what the client sends.
+`POST`/`PUT`/`PATCH` bodies are **not** checked against the schema: any JSON
+object is accepted, and fields the schema doesn't have are stored and returned
+by later `GET`s (unless the endpoint's `select` leaves them out). Don't send
+real personal data to a mock. Internal bookkeeping fields (`_seed`, `_index`)
+can never be set via a request body, regardless of what the client sends.
+
+## Devtools API
+
+`{baseUrl}/__mockingpug/*` in `mockingpug/next` can read and replace all mock
+data. Writes from another site's page are rejected (`403`, by `Origin`), but
+there is no authentication: anyone who can reach the server can use it.
 
 ## Resource limits
 

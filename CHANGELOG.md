@@ -151,6 +151,87 @@ framework-agnostic devtools core, a cloud "open" command, and hot-reload of
   `--yes`. A push over a non-empty cloud draft asks first (`--yes` to confirm),
   and `--force` overrides unpublished cloud edits a push conflicts with
   (`CLOUD-CONFLICT` now lists exactly what would be overwritten).
+- **`engines`: Node 18 or newer** is now declared (it was already required).
+- **`doctor` is stricter**: it fails on schemas `generate` would stop on, and
+  `--assert-prod-safe` fails when there is nothing to check. A CI step that
+  passed by mistake can turn red.
+- **`action` with a missing value changes nothing.** `"$body.userId"` with no
+  `userId` in the body used to match every record without one.
+- **`runtime.delay`/`errorRate` apply to every endpoint**, including
+  `composite`, `static` and `action`.
+- **`mockingpug/next` passes redirects** from `target` back to the client
+  instead of following them.
+
+### Changes to generated data
+
+The first `generate` or dev-server start after an update, or after a schema edit,
+can change stored records in these cases. Records created through the API are
+not regenerated. To keep a copy, export a snapshot from the devtools panel first.
+
+- **Changing `seed` regenerates the data**, as documented; it used to do nothing.
+  A store written by an older version doesn't know its seed, so it is **not**
+  regenerated on update: the seed is recorded, and later changes apply. Edits
+  made with `PUT`/`PATCH` to generated records are overwritten.
+- **No more dangling references.** When a table shrinks or a referenced field is
+  regenerated, generated references to the values that are gone are picked
+  again. References broken by your own `DELETE` stay as they are.
+- **Derived values follow their source**: `slugify` and conditional fields are
+  recomputed when the field they depend on changes, keys dropped from a
+  multi-pick are deleted, and a field no longer pinned by `fixtures` returns to
+  its generated value.
+- **Dictionaries inside nested objects** are tracked: editing the dictionary
+  updates the nested field.
+
+### Fixed
+
+- **The CLI did nothing on Linux and macOS when run through `npx mpug`** (or any
+  symlink) and exited with code 0.
+- **Security.** `mpug open` and `mpug login` no longer pass a URL through
+  `cmd`, where a crafted `.mockingpug/project.json` could run a command; project
+  ids are validated (`MP-CONFIG-023`) and only `http(s)` addresses are opened.
+  The token file is readable only by its owner. The Next.js devtools API rejects
+  writes from other sites' pages. Forwarding to `target` keeps `%2F` encoded and
+  refuses `..`.
+- **`pull`** deleted a file it had just written when only the letter case of its
+  name changed (Windows, macOS). `link` and `pull` failed in a folder with a
+  non-ASCII name. `--version abc` is an error.
+- **`doctor --assert-prod-safe`** passed when the directory was missing, empty or
+  not given, and always with `--json` (now `MP-PROD-001`).
+- **Writes.** Parallel writes lost records; a record created after a `DELETE`
+  repeated an existing `uuid`; an interrupted write corrupted the store file. In
+  `action`: arrays and `$literal` work in an effect's `where`, an `insert` can
+  refer to a table that was empty, and a missing value no longer erases a
+  generated field.
+- **Queries.** `"?param"` in `where` works when the parameter isn't named after the
+  field, in `one` routes, and in `composite` without affecting other slots.
+  `?mpug-bypass=1` no longer empties a list. `?groupBy` with a non-ASCII value and
+  no envelope no longer fails. Fractional `page`/`limit` are rounded down. A list
+  with relations loads each table once.
+- **Routing.** A malformed `%` in a URL no longer throws, and `/apiuser` no longer
+  matches `/api`. An absolute `baseUrl` with a path works. The live toggle
+  ignores `/apifoo`.
+- **Bypassing a table** from the Vue panel or `mockingpug/devtools-core` had no
+  effect.
+- **Next.js** recovers after a broken schema or config is fixed, and picks up
+  edits to `mock.config.js`, without a restart.
+- **GraphQL**: relations below the first level were always `null`; tables whose
+  names collide give a clear error (`MP-GQL-001`) instead of breaking the whole
+  schema.
+- **OpenAPI** describes the envelope of every endpoint kind and the bare array of
+  `paginate: false`; a table named `error` keeps its own schema.
+- **`migrate`** deletes only the files it converted and stops when two folders have
+  the same entity name.
+- **`codegen` and the Vite plugin** no longer put absolute paths of your machine
+  into the output.
+- **Devtools panel**: shows load errors, refuses edits it can't save, refreshes
+  open windows after "Reset all" and import, and rejects a file that isn't a
+  snapshot (`MP-REQ-004`) without changing anything.
+- Broken JSON or `mock.config.js` gives a message instead of a stack trace in every
+  command. A fractional `amount` is rejected. `data.constructor.id` no longer
+  crashes `validateSchemas`.
+- **Docs**: the React, Vue and React Native guides pass `routes`; `kind: "handler"`
+  is described as not implemented; body validation, GraphQL and hidden fields,
+  and `bypass` in Next.js are described as they work.
 
 ## [1.3.0]
 

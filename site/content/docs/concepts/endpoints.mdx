@@ -12,7 +12,6 @@ mock/
   tables/<table>.json    # data only: { amount, data, fixtures?, literal? }
   routes/<group>.json    # endpoints: one route object, or an array of them
   data/<dict>.json       # custom dictionaries (unchanged)
-  handlers/<name>.ts     # your own code for kind: "handler" (local only)
 ```
 
 - A `mock/tables/<name>.json` table with **no route** is *internal*: it's
@@ -55,7 +54,7 @@ A static path segment always beats a `:param` at the same position, so
 | `composite` | GET | One object composed from several table reads. |
 | `action` | POST/PUT/PATCH/DELETE | A **real write**: effects against tables, then a response. |
 | `static` | any | A fixed `status` + `body`. |
-| `handler` | any | Your own code (`file`), for anything the above can't express. |
+| `handler` | any | Reserved for your own code (`file`). **Not implemented yet**: answers `501` (`MP-REQ-006`). |
 
 ## Value bindings (`where`)
 
@@ -68,6 +67,10 @@ A `where` clause matches records; each value is one of:
 | `"?status"` | a query parameter (skipped entirely when absent) |
 | `["paid","refunded"]` | one-of |
 | `{ "$literal": ":x" }` | a literal that begins with `:` / `?` / `$` |
+
+This works the same in `list`, `one`, `composite` and `action`. A query parameter
+named in a `where` belongs to that `where` only: it isn't also taken as a filter
+on a field of the same name, in any slot of a `composite`.
 
 ## Shaping a read (`list` / `one`)
 
@@ -141,6 +144,10 @@ body), `"$ref.<name>.<field>"` (a prior effect's result), and `"$now"`.
 - **effects**: `insert` (generate a record + overlay `set`), `update`
   (`where` + `set`), `delete` (`where`), `increment` (`where` + `field` +
   `by`). They run in order; `name` exposes an effect's result as `$ref.<name>`.
+- A binding with no value (`$body.userId` when the body has no `userId`) matches
+  **nothing** in an effect's `where`, so a bad request can't touch every record.
+  In `set` it leaves the field as it was, or as generated for an `insert`.
+- An `insert` can refer to records inserted earlier by the same action.
 - **respond**: `{ from, where, select, first }` (a fresh query), `{ ref }`
   (a named effect's record), or `{ status, body }` (fixed).
 

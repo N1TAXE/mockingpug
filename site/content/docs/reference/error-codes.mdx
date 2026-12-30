@@ -46,6 +46,38 @@ Thrown while parsing `mock/api/**/schema.json` / `mock/data/*.json`.
 | `MP-SCHEMA-026` | A conditional field's `"when"` references a field that doesn't exist on the same entity. |
 | `MP-SCHEMA-027` | A conditional field's `"when"` references a field declared at the same position or later in `data` (including a self-reference). |
 
+## `MP-VALID-*`: schema checks (`doctor`, `validateSchemas`)
+
+Reported by `mpug doctor` and by the `validateSchemas` export instead of being
+thrown. `001`, `004` and `005` are requirements of MockingPug Cloud and appear in
+`doctor --json` only.
+
+| Code | Cause |
+|---|---|
+| `MP-VALID-000` | An unexpected error while loading the project (`doctor --json`). |
+| `MP-VALID-001` | A table name has characters other than letters, digits and `_`, or starts with a digit. |
+| `MP-VALID-002` | `"amount"` isn't a whole number ≥ 0. |
+| `MP-VALID-003` | More `"fixtures"` than `"amount"`. |
+| `MP-VALID-004` | A table has no fields. |
+| `MP-VALID-005` | A field name has characters other than letters, digits and `_`, or starts with a digit. |
+| `MP-VALID-006` | A field's DSL string can't be parsed. |
+| `MP-VALID-007` | A reference points at a field the target table doesn't have. |
+| `MP-VALID-008` | A `slugify` source isn't a field of the same table. |
+| `MP-VALID-009` | A `!unique` link needs a different target record each time, but the target table has fewer records than this one. |
+| `MP-VALID-010` | A relation, `slugify` or conditional sits inside a nested object or array, where it can't be generated. |
+
+## `MP-PROD-*`: `doctor --assert-prod-safe`
+
+| Code | Cause |
+|---|---|
+| `MP-PROD-001` | The mock layer leaked into the build, or there was nothing to check: the directory is missing, empty, or wasn't given. |
+
+## `MP-GQL-*`: GraphQL schema
+
+| Code | Cause |
+|---|---|
+| `MP-GQL-001` | A table's GraphQL name is invalid or already taken by another table or a built-in type. |
+
 ## `MP-DEP-*`: cross-entity reference graph
 
 Thrown while validating `data.*` references across all schemas (before any
@@ -117,7 +149,8 @@ Not bugs: the normal REST-ish 4xx path, returned as
 | `MP-REQ-001` | 404 | Unknown entity/route: nothing matches the requested path. |
 | `MP-REQ-002` | 404 | The entity exists, but no record with that `id` was found. |
 | `MP-REQ-003` | 404 | A `one` endpoint's `where` matched no record. |
-| `MP-REQ-006` | 501 | A `handler` route (your own code) isn't wired up. |
+| `MP-REQ-004` | 400 | An imported devtools snapshot isn't one: nothing was changed. |
+| `MP-REQ-006` | 501 | A `handler` route. The kind is reserved and not implemented yet. |
 
 ## `MP-ROUTE-*`: invalid endpoints (`doctor`)
 

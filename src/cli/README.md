@@ -66,8 +66,9 @@ npx mpug doctor --assert-prod-safe <build-output-dir>
 
 Validates every schema under `mock/api/**` **without touching the store**:
 unknown generator types (with a "did you mean" suggestion on typos),
-missing/malformed `amount`/`data`, broken `data.*` cross-entity references,
-and unresolvable dependency cycles. If `persist.adapter: 'file'`, it also
+missing/malformed `amount`/`data`, broken `data.*` cross-entity references
+(down to the field name), and unresolvable dependency cycles: a schema
+`generate` would stop on fails here too. If `persist.adapter: 'file'`, it also
 checks for orphaned entities: data left in `.mockingpug/db` whose schema no
 longer exists. It also warns when an entity's `amount` or an `array[type].N`
 exceeds `mock.config.js`'s `limits.maxAmount`/`limits.maxArrayDepth` (§below),
@@ -105,7 +106,7 @@ persists past this process). Honors `persist.strategy`:
 
 - `'always'` (default): compares each entity's current schema against what
   was previously generated and only regenerates what actually changed
-  (new/removed/changed fields, `amount` grown/shrunk). Unchanged entities
+  (`seed`, new/removed/changed fields, `amount` grown/shrunk). Unchanged entities
   are reported as `skipped`, not silently redone.
 - `'fresh'`: wipes the store first, every run is a full regeneration.
 
@@ -188,7 +189,8 @@ Converts a legacy project (one `mock/api/<entity>/schema.json` per entity =
 table + implicit REST) to the split format: `mock/tables/<entity>.json` (data
 only) + `mock/routes/<entity>.json` (the 6 endpoints reproducing the old CRUD —
 `list`/`one` for the GETs, `mutation` for POST/PUT/PATCH/DELETE), then removes
-the migrated `api/` folders. A table `bypass` moves onto each endpoint. Skips
+each migrated `schema.json` and the folders left empty (your other files stay).
+Two folders with the same entity name stop the command before it writes. A table `bypass` moves onto each endpoint. Skips
 (with a warning) entities whose `tables/`/`routes/` files already exist, so
 re-running is safe. Dry-run by default; `--yes` writes and deletes.
 
