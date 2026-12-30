@@ -1,6 +1,6 @@
 {
   "name": "mockingpug",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Declarative JSON-schema mock data generation and REST-like mocking for React/Next.js — no separate server.",
   "keywords": [
     "mock",

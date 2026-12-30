@@ -2,6 +2,26 @@
 
 All notable changes to this project are documented in this file.
 
+## [2.0.1]
+
+Fixes for the first steps with the package. Nothing else changes: the `mock/`
+folder, the generated data and the API stay as they are, so updating is safe.
+
+### Fixed
+
+- **`npx mpug` did nothing on Linux and macOS** and still exited with code 0. If
+  CI runs `npx mpug doctor`, including `--assert-prod-safe <dir>`, that step
+  checked nothing until now and may fail after the update: the problem it reports
+  was there before.
+- **A page could stay on "Loading…" forever** in development with
+  `<MockProvider>` under React StrictMode, which Vite templates turn on, or after
+  a hot reload. Requests sent while the page was mounting never got an answer.
+- **`mpug init` wrote a config that failed to load** (`MP-CONFIG-007`, "module is
+  not defined") in projects with `"type": "module"`, such as Vite templates, and
+  in Deno. `init` never overwrites an existing config, so if you already have a
+  broken one, open `mock.config.js` and replace `module.exports = {` with
+  `export default {`.
+
 ## [2.0.0]
 
 Endpoints are now described separately from data tables ("шов 1"), and the
