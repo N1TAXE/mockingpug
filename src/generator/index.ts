@@ -11,6 +11,8 @@ export {
   buildCustomResolver,
   generateFieldValue,
   generateFullRecord,
+  generateNextRecord,
+  nextRecordIndex,
   generateStoredFieldEntries,
   isStoredField,
   seedIncrementCounters,

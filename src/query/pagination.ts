@@ -56,7 +56,7 @@ function groupLimit<T extends Record<string, unknown>>(
   rawLimitPerGroup: string,
   config: PaginationConfig,
 ): PaginatedResult<T> {
-  let limitPerGroup = Number(rawLimitPerGroup);
+  let limitPerGroup = Math.floor(Number(rawLimitPerGroup));
   if (!Number.isFinite(limitPerGroup) || limitPerGroup <= 0) limitPerGroup = config.defaultLimit;
   limitPerGroup = Math.min(limitPerGroup, config.maxLimit);
 
@@ -83,7 +83,7 @@ export interface PaginatedResult<T> {
 
 function resolveLimit(searchParams: URLSearchParams, config: PaginationConfig): number {
   const raw = searchParams.get(config.params.limit);
-  let limit = raw !== null ? Number(raw) : config.defaultLimit;
+  let limit = raw !== null ? Math.floor(Number(raw)) : config.defaultLimit;
   if (!Number.isFinite(limit) || limit <= 0) limit = config.defaultLimit;
   return Math.min(limit, config.maxLimit);
 }
@@ -112,7 +112,7 @@ export function paginate<T extends Record<string, unknown>>(
 
   if (config.strategy === 'page') {
     const raw = searchParams.get(config.params.page);
-    let page = raw !== null ? Number(raw) : 1;
+    let page = raw !== null ? Math.floor(Number(raw)) : 1;
     if (!Number.isFinite(page) || page < 1) page = 1;
     const start = (page - 1) * limit;
     return {
@@ -123,7 +123,7 @@ export function paginate<T extends Record<string, unknown>>(
 
   if (config.strategy === 'offset') {
     const raw = searchParams.get(config.params.offset);
-    let offset = raw !== null ? Number(raw) : 0;
+    let offset = raw !== null ? Math.floor(Number(raw)) : 0;
     if (!Number.isFinite(offset) || offset < 0) offset = 0;
     return {
       data: records.slice(offset, offset + limit),
@@ -133,7 +133,7 @@ export function paginate<T extends Record<string, unknown>>(
 
   // cursor: the cursor is simply the stringified index of the next record to read.
   const raw = searchParams.get(config.params.cursor);
-  const parsedCursor = raw !== null ? Number(raw) : 0;
+  const parsedCursor = raw !== null ? Math.floor(Number(raw)) : 0;
   const start = Number.isFinite(parsedCursor) && parsedCursor >= 0 ? parsedCursor : 0;
   const data = records.slice(start, start + limit);
   const nextIndex = start + data.length;

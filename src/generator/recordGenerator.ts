@@ -181,6 +181,45 @@ export async function generateFullRecord(
   return record;
 }
 
+/**
+ * The generation index for a record appended to `records`: one past the highest
+ * in use, not `records.length`, which repeats an index (and so every value
+ * derived from it, uuids included) once any earlier record has been deleted.
+ */
+export function nextRecordIndex(records: readonly StoredRecord[]): number {
+  return records.reduce((max, r, i) => Math.max(max, r._index ?? i), -1) + 1;
+}
+
+/**
+ * Generates the record at `index` to be appended after `records`. Same as
+ * {@link generateFullRecord}, except that when `records` has gaps a
+ * `!unique` ref takes the first target nobody references yet: the usual
+ * "source N → target N" mapping would run past the end of the targets.
+ */
+export async function generateNextRecord(
+  entity: string,
+  records: readonly StoredRecord[],
+  index: number,
+  fields: Record<string, FieldSpec>,
+  seed: string | number,
+  increments: IncrementCounters,
+  resolveCustom: CustomResolver,
+  resolveTargetRecords: TargetRecordsResolver,
+): Promise<StoredRecord> {
+  let effective = fields;
+  if (index !== records.length) {
+    effective = { ...fields };
+    for (const [name, spec] of Object.entries(fields)) {
+      if (spec.kind !== 'crossRef' || !spec.unique || spec.field === undefined) continue;
+      const source = spec.field;
+      const taken = new Set(records.map((r) => r[name]));
+      const free = (await resolveTargetRecords(spec.entity)).find((t) => source in t && !taken.has(t[source]));
+      if (free) effective[name] = { kind: 'literal', value: free[source] as string | number };
+    }
+  }
+  return generateFullRecord(entity, index, effective, seed, increments, resolveCustom, resolveTargetRecords);
+}
+
 /** True if `spec` is a `number.increment`, either directly or behind a conditional's `then`/`else` (possibly nested). */
 function isIncrementField(spec: FieldSpec): boolean {
   if (spec.kind === 'number' && spec.mode === 'increment') return true;

@@ -1,12 +1,24 @@
 import type { Effect, Include, Respond, Route, RouteMatch, Where, WhereValue } from '../core/routes.js';
-import { routeEntity, IncrementCounters, type FieldSpec } from '../core/index.js';
-import { buildCustomResolver, generateFullRecord, seedIncrementCounters } from '../generator/index.js';
+import { routeEntity, type FieldSpec } from '../core/index.js';
 import { computeEntityMeta } from '../store/fingerprint.js';
+import { withStoreLock } from '../store/writeLock.js';
 import type { StoredEntity, StoredRecord } from '../store/adapter.js';
 import { filterRecords } from './filter.js';
 import { buildListResponse, errorResponse, fillMeta, jsonResponse, readJsonBody } from './httpResponse.js';
 import { paginate } from './pagination.js';
-import { getRecordById, listRecords, createRecord, updateRecord, deleteRecord, type QueryContext } from './resolver.js';
+import {
+  createRecord,
+  deleteRecord,
+  generateForInsert,
+  getRecordById,
+  listRecords,
+  reservedParams,
+  SEARCH_FIELDS_PARAM,
+  SEARCH_PARAM,
+  SORT_PARAM,
+  updateRecord,
+  type QueryContext,
+} from './resolver.js';
 import type { ResponseConfig } from '../cli/mockConfig.js';
 import { RequestError } from '../core/index.js';
 import { recordRequest } from './requestLog.js';
@@ -14,9 +26,6 @@ import { simulateRuntimeForEntity } from './runtime.js';
 import { searchRecords } from './search.js';
 import { sortRecords } from './sort.js';
 
-const SORT_PARAM = 'sort';
-const SEARCH_PARAM = 'q';
-const SEARCH_FIELDS_PARAM = 'searchFields';
 const INTERNAL_KEYS = new Set(['_seed', '_index']);
 
 type Rec = Record<string, unknown>;
@@ -216,13 +225,21 @@ async function executeResource(match: RouteMatch, request: Request, ctx: QueryCo
   }
 }
 
-/** The shared read pipeline for a table-backed query: where → filters → search → sort. Returns full (unprojected) records. */
+/** Names of the query params a `where` binds (`"?slot"` → `slot`). */
+function boundParams(where: Where | undefined): string[] {
+  return Object.values(where ?? {}).flatMap((v) => (typeof v === 'string' && v.startsWith('?') ? [v.slice(1)] : []));
+}
+
+/**
+ * The shared read pipeline for a table-backed query: where → filters → search → sort. Returns full (unprojected) records.
+ * `bound` are the query params some `where` of this route binds: they already have a meaning, so they aren't field filters.
+ */
 type ListQuery = { from: string; where?: Where; sort?: string; filterable?: string[]; searchable?: string[] };
-async function filterSortRows(spec: ListQuery, params: Record<string, string>, query: URLSearchParams, ctx: QueryContext): Promise<Rec[]> {
+async function filterSortRows(spec: ListQuery, params: Record<string, string>, query: URLSearchParams, bound: readonly string[], ctx: QueryContext): Promise<Rec[]> {
   let records = applyWhere(await loadRecords(spec.from, ctx), spec.where, params, query);
 
-  const reserved = new Set<string>([SORT_PARAM, SEARCH_PARAM, SEARCH_FIELDS_PARAM, ...Object.values(ctx.pagination.params)]);
-  for (const key of Object.keys(spec.where ?? {})) reserved.add(key);
+  const reserved = reservedParams(ctx);
+  for (const key of [...Object.keys(spec.where ?? {}), ...bound]) reserved.add(key);
   if (spec.filterable) {
     for (const key of query.keys()) if (!spec.filterable.includes(key)) reserved.add(key);
   }
@@ -247,7 +264,7 @@ async function projectRows(rows: Rec[], from: string, select: string[] | undefin
 async function executeList(match: RouteMatch, request: Request, ctx: QueryContext): Promise<Response> {
   const route = match.route as Extract<Route, { kind: 'list' }>;
   const query = new URL(request.url).searchParams;
-  const records = await filterSortRows(route, match.params, query, ctx);
+  const records = await filterSortRows(route, match.params, query, boundParams(route.where), ctx);
 
   // `false` disables pagination; a partial object merges over the config's pagination (defaultLimit/maxLimit).
   const pconfig = route.paginate === false ? { ...ctx.pagination, strategy: false as const } : { ...ctx.pagination, ...route.paginate };
@@ -262,8 +279,9 @@ async function executeComposite(match: RouteMatch, request: Request, ctx: QueryC
   const route = match.route as Extract<Route, { kind: 'composite' }>;
   const query = new URL(request.url).searchParams;
   const body: Rec = {};
+  const bound = Object.values(route.shape).flatMap((slot) => boundParams(slot.where));
   for (const [key, slot] of Object.entries(route.shape)) {
-    let rows = await filterSortRows(slot, match.params, query, ctx);
+    let rows = await filterSortRows(slot, match.params, query, bound, ctx);
     if (slot.paginate) {
       rows = paginate(rows, query, { ...ctx.pagination, ...slot.paginate }).data;
     }
@@ -299,9 +317,9 @@ async function executeMutation(match: RouteMatch, ctx: QueryContext): Promise<Re
   return enveloped({}, null, responseFor(match, ctx)) ?? jsonResponse({});
 }
 
-async function executeOne(match: RouteMatch, ctx: QueryContext): Promise<Response> {
+async function executeOne(match: RouteMatch, request: Request, ctx: QueryContext): Promise<Response> {
   const route = match.route as Extract<Route, { kind: 'one' }>;
-  const query = new URLSearchParams();
+  const query = new URL(request.url).searchParams;
   const records = applyWhere(await loadRecords(route.from, ctx), route.where, match.params, query);
   const found = records[0];
   if (!found) {
@@ -346,16 +364,27 @@ function resolveValue(raw: unknown, b: BindCtx): unknown {
   return raw;
 }
 
+/** Resolves a `set`. A binding with no value (field missing from the body) is left out, so it keeps the generated/stored value instead of erasing it. */
 function resolveSet(set: Record<string, unknown> | undefined, b: BindCtx): Rec {
   const out: Rec = {};
-  for (const [k, v] of Object.entries(set ?? {})) out[k] = resolveValue(v, b);
+  for (const [k, v] of Object.entries(set ?? {})) {
+    const value = resolveValue(v, b);
+    if (value !== undefined) out[k] = value;
+  }
   return out;
 }
 
-/** Matches a record against a `where` whose values are resolved through the binding context (loose string compare, like the query engine). */
+/**
+ * Matches a record against an effect's `where`: the read bindings plus
+ * `$body`/`$ref`/`$now` (loose string compare, like the query engine). A
+ * binding with no value matches NOTHING — unlike a read, where an absent
+ * `?param` drops the condition, a `delete` must not widen to other records.
+ */
 function matchesEffectWhere(record: Rec, where: Where, b: BindCtx): boolean {
   return Object.entries(where).every(([field, raw]) => {
+    if (raw !== null && typeof raw === 'object') return bindingPredicate(raw, b.params, b.query)!(record[field]);
     const expected = resolveValue(raw, b);
+    if (expected === undefined) return false;
     return record[field] === expected || String(record[field]) === String(expected);
   });
 }
@@ -371,6 +400,10 @@ async function executeAction(match: RouteMatch, request: Request, ctx: QueryCont
   const parsedBody = await readJsonBody(request);
   const b: BindCtx = { params: match.params, query: new URL(request.url).searchParams, body: isRec(parsedBody) ? parsedBody : {}, refs: new Map() };
 
+  return withStoreLock(ctx.store, () => runEffects(route, b, ctx, responseFor(match, ctx)));
+}
+
+async function runEffects(route: Extract<Route, { kind: 'action' }>, b: BindCtx, ctx: QueryContext, response: ResponseConfig | undefined): Promise<Response> {
   const cache = new Map<string, StoredEntity>();
   const loadTable = async (table: string): Promise<StoredEntity> => {
     let entity = cache.get(table);
@@ -387,7 +420,7 @@ async function executeAction(match: RouteMatch, request: Request, ctx: QueryCont
   for (const effect of route.effects) {
     const table = await loadTable(effect.table);
     if (effect.op === 'insert') {
-      const created = await insertRecord(effect.table, table, resolveSet(effect.set, b), ctx);
+      const created = await insertRecord(effect.table, table, resolveSet(effect.set, b), cache, ctx);
       if (effect.name) b.refs.set(effect.name, sanitizeRec(created));
     } else if (effect.op === 'update') {
       const set = resolveSet(effect.set, b);
@@ -419,18 +452,16 @@ async function executeAction(match: RouteMatch, request: Request, ctx: QueryCont
   // Commit atomically: only after every effect succeeded.
   for (const [table, entity] of cache) await ctx.store.save(table, entity);
 
-  return buildActionResponse(route.respond, b, ctx, responseFor(match, ctx));
+  return buildActionResponse(route.respond, b, ctx, response);
 }
 
-/** Generates a full record for an `insert` effect, overlays the effect's resolved `set`, appends it to the working table. */
-async function insertRecord(table: string, working: StoredEntity, set: Rec, ctx: QueryContext): Promise<StoredRecord> {
-  const schema = ctx.schemas[table];
-  if (!schema) throw new RequestError('MP-REQ-001', `insert effect targets unknown table "${table}"`, 400);
-  const increments = new IncrementCounters();
-  seedIncrementCounters(table, schema.data, working.records, increments);
-  const resolveCustom = buildCustomResolver(ctx.customDictionaries ?? {});
-  const resolveTargets = async (t: string) => (await ctx.store.load(t))?.records ?? [];
-  const generated = await generateFullRecord(table, working.records.length, schema.data, ctx.seed, increments, resolveCustom, resolveTargets);
+/**
+ * Generates a full record for an `insert` effect, overlays the effect's resolved `set`, appends it to the working table.
+ * Relation targets come from the working copies in `cache` first, so a record inserted by an earlier effect can be referenced.
+ */
+async function insertRecord(table: string, working: StoredEntity, set: Rec, cache: ReadonlyMap<string, StoredEntity>, ctx: QueryContext): Promise<StoredRecord> {
+  if (!Object.hasOwn(ctx.schemas, table)) throw new RequestError('MP-REQ-001', `insert effect targets unknown table "${table}"`, 400);
+  const generated = await generateForInsert(table, working.records, ctx, async (t) => (cache.get(t) ?? (await ctx.store.load(t)))?.records ?? []);
   const created: StoredRecord = { ...generated, ...set, _seed: false, _index: generated._index };
   working.records.push(created);
   return created;
@@ -450,7 +481,11 @@ async function buildActionResponse(respond: Respond, b: BindCtx, ctx: QueryConte
     return enveloped(rec ?? null, null, response) ?? jsonResponse(rec ?? null);
   }
   // { from, where, select, first }
-  const rows = (await loadRecords(respond.from, ctx)).filter((r) => (respond.where ? matchesEffectWhere(r, respond.where, b) : true));
+  // A read, so an absent `?param` drops its condition, exactly as in a `list`.
+  const where = Object.fromEntries(
+    Object.entries(respond.where ?? {}).filter(([, v]) => !(typeof v === 'string' && v.startsWith('?') && !b.query.has(v.slice(1)))),
+  );
+  const rows = (await loadRecords(respond.from, ctx)).filter((r) => matchesEffectWhere(r, where, b));
   const projected = rows.map((r) => project(r, respond.select));
   const payload = respond.first ? (projected[0] ?? null) : projected;
   return enveloped(payload, null, response) ?? jsonResponse(payload);
@@ -462,7 +497,8 @@ function isRec(v: unknown): v is Rec {
 
 /**
  * Full request pipeline a transport wraps around a matched route: runtime
- * simulation (latency/error injection, keyed to the route's data table) →
+ * simulation (latency/error injection for every route; one-shot overrides are
+ * keyed to its data table) →
  * {@link executeRoute} → request logging. Bypass (passthrough / forward to a
  * real backend) stays the transport's decision, made before this is called.
  * Any throw from the simulation step is turned into a clean error response.
@@ -472,7 +508,7 @@ export async function serveRoute(match: RouteMatch, request: Request, ctx: Query
   const startedAt = Date.now();
   let response: Response;
   try {
-    if (entity) await simulateRuntimeForEntity(ctx, entity, request);
+    await simulateRuntimeForEntity(ctx, entity, request);
     response = await executeRoute(match, request, ctx);
   } catch (error) {
     response = errorResponse(error);
@@ -489,7 +525,7 @@ export async function executeRoute(match: RouteMatch, request: Request, ctx: Que
       case 'list':
         return await executeList(match, request, ctx);
       case 'one':
-        return await executeOne(match, ctx);
+        return await executeOne(match, request, ctx);
       case 'composite':
         return await executeComposite(match, request, ctx);
       case 'mutation':

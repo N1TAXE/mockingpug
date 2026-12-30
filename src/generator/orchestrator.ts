@@ -19,11 +19,14 @@ import { computeEntityMeta } from '../store/fingerprint.js';
 import { findOrphanEntities, isNoopPlan, planReconciliation } from '../store/reconcile.js';
 import { safeMerge } from '../store/safeMerge.js';
 import type { StoreAdapter, StoredRecord } from '../store/adapter.js';
+import { withStoreLock } from '../store/writeLock.js';
 import {
   buildCustomResolver,
   generateFullRecord,
   generateStoredFieldEntries,
+  generateNextRecord,
   isStoredField,
+  nextRecordIndex,
   seedIncrementCounters,
 } from './recordGenerator.js';
 
@@ -133,7 +136,15 @@ function applyLiteral(records: StoredRecord[], literal: readonly Record<string, 
  * This is the glue between `core` (pure parsing/generation/graph) and
  * `store` (persistence/reconciliation decisions).
  */
-export async function generateAll(
+export function generateAll(
+  schemas: SchemaBundle,
+  store: StoreAdapter,
+  options: GenerateAllOptions,
+): Promise<GenerateAllSummary> {
+  return withStoreLock(store, () => reconcileAll(schemas, store, options));
+}
+
+async function reconcileAll(
   schemas: SchemaBundle,
   store: StoreAdapter,
   options: GenerateAllOptions,
@@ -241,11 +252,12 @@ export async function generateAll(
     }
 
     if (generateDelta > 0) {
-      const startIndex = records.length;
+      const startIndex = nextRecordIndex(records);
       for (let i = 0; i < generateDelta; i++) {
         records.push(
-          await generateFullRecord(
+          await generateNextRecord(
             entity,
+            records,
             startIndex + i,
             schema.data,
             options.seed,

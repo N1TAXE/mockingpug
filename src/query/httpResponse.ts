@@ -73,7 +73,8 @@ export function buildListResponse(data: unknown[], meta: PaginationMeta | null, 
       if (meta.strategy === 'group') {
         headers.set('X-Limit-Per-Group', String(meta.limitPerGroup));
         headers.set('X-Total-Groups', String(meta.totalGroups));
-        headers.set('X-Group-By', meta.groupBy);
+        // Comes from the query string: a non-latin name isn't a legal header value.
+        headers.set('X-Group-By', encodeURIComponent(meta.groupBy));
       } else {
         headers.set('X-Limit', String(meta.limit));
         if (meta.strategy === 'page') headers.set('X-Page', String(meta.page));

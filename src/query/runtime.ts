@@ -8,7 +8,7 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-const BYPASS_QUERY_PARAM = 'mpug-bypass';
+export const BYPASS_QUERY_PARAM = 'mpug-bypass';
 const BYPASS_HEADER = 'x-mockingpug-bypass';
 
 /**
@@ -52,16 +52,18 @@ export async function simulateRuntime(runtime: RuntimeConfig = DEFAULT_RUNTIME):
  * `delay` for this one request (not layered on top of them, so arming a
  * one-shot override gives a deterministic result regardless of what the
  * global settings happen to be), and is consumed so it never fires twice.
- * Falls back to plain `simulateRuntime(ctx.runtime)` when nothing's armed.
+ * Falls back to plain `simulateRuntime(ctx.runtime)` when nothing's armed, or
+ * when the route has no single table (`entity` is `undefined`: `composite`,
+ * `static`, `action`).
  *
  * When `request` is passed and `isRuntimeBypassRequested(request)` is true,
  * returns immediately — before touching `ctx.oneShotOverrides` at all, so a
  * bypassed request neither pays a synthetic delay/error nor consumes an
  * armed one-shot override meant for the next (non-bypassed) request.
  */
-export async function simulateRuntimeForEntity(ctx: QueryContext, entity: string, request?: Request): Promise<void> {
+export async function simulateRuntimeForEntity(ctx: QueryContext, entity: string | undefined, request?: Request): Promise<void> {
   if (request && isRuntimeBypassRequested(request)) return;
-  const override = ctx.oneShotOverrides?.consume(entity);
+  const override = entity === undefined ? undefined : ctx.oneShotOverrides?.consume(entity);
   if (!hasArmedOverride(override)) {
     return simulateRuntime(ctx.runtime);
   }
