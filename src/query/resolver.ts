@@ -160,7 +160,7 @@ export async function createRecord(entity: string, body: unknown, ctx: QueryCont
   return withStoreLock(ctx.store, async () => {
     const stored = await ctx.store.load(entity);
     const records = (stored?.records ?? []) as StoredRecord[];
-    const meta = stored?.meta ?? computeEntityMeta(schema.amount, schema.data, schema.fixtures, schema.literal, ctx.customDictionaries);
+    const meta = stored?.meta ?? computeEntityMeta(schema.amount, schema.data, schema.fixtures, schema.literal, ctx.customDictionaries, ctx.seed);
     const generated = await generateForInsert(entity, records, ctx, async (target) => (await ctx.store.load(target))?.records ?? []);
 
     const patch = isPlainRecord(body) ? stripInternalKeys(body) : {};

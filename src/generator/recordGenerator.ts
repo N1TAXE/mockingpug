@@ -191,11 +191,27 @@ export function nextRecordIndex(records: readonly StoredRecord[]): number {
 }
 
 /**
- * Generates the record at `index` to be appended after `records`. Same as
- * {@link generateFullRecord}, except that when `records` has gaps a
- * `!unique` ref takes the first target nobody references yet: the usual
- * "source N → target N" mapping would run past the end of the targets.
+ * A `!unique` ref normally maps source N to target N. Once records have been
+ * deleted, that target may be taken or not exist: then the first one nobody
+ * references yet is used, as a fixed value.
  */
+export async function pinFreeUniqueTarget(
+  fieldName: string,
+  spec: FieldSpec,
+  index: number,
+  records: readonly StoredRecord[],
+  resolveTargetRecords: TargetRecordsResolver,
+): Promise<FieldSpec> {
+  if (spec.kind !== 'crossRef' || !spec.unique || spec.field === undefined) return spec;
+  const source = spec.field;
+  const targets = await resolveTargetRecords(spec.entity);
+  const taken = new Set(records.map((r) => r[fieldName]));
+  if (index < targets.length && !taken.has(targets[index]![source])) return spec;
+  const free = targets.find((t) => source in t && !taken.has(t[source]));
+  return free ? { kind: 'literal', value: free[source] as string | number } : spec;
+}
+
+/** Generates the record at `index` to be appended after `records`, which may have gaps left by deletes. */
 export async function generateNextRecord(
   entity: string,
   records: readonly StoredRecord[],
@@ -210,21 +226,25 @@ export async function generateNextRecord(
   if (index !== records.length) {
     effective = { ...fields };
     for (const [name, spec] of Object.entries(fields)) {
-      if (spec.kind !== 'crossRef' || !spec.unique || spec.field === undefined) continue;
-      const source = spec.field;
-      const taken = new Set(records.map((r) => r[name]));
-      const free = (await resolveTargetRecords(spec.entity)).find((t) => source in t && !taken.has(t[source]));
-      if (free) effective[name] = { kind: 'literal', value: free[source] as string | number };
+      effective[name] = await pinFreeUniqueTarget(name, spec, index, records, resolveTargetRecords);
     }
   }
   return generateFullRecord(entity, index, effective, seed, increments, resolveCustom, resolveTargetRecords);
 }
 
-/** True if `spec` is a `number.increment`, either directly or behind a conditional's `then`/`else` (possibly nested). */
-function isIncrementField(spec: FieldSpec): boolean {
-  if (spec.kind === 'number' && spec.mode === 'increment') return true;
-  if (spec.kind === 'conditional') return isIncrementField(spec.then) || isIncrementField(spec.else);
-  return false;
+/** Raises the counters behind every `number.increment` in `spec` to the values found in `value`, using the keys `generateValue()` counts under. */
+function seedFromValue(spec: FieldSpec, value: unknown, key: string, increments: IncrementCounters): void {
+  if (spec.kind === 'number' && spec.mode === 'increment') {
+    // The other branch of a conditional may have stored something else (`else: null`).
+    if (typeof value === 'number') increments.seed(key, value);
+  } else if (spec.kind === 'conditional') {
+    seedFromValue(spec.then, value, key, increments);
+    seedFromValue(spec.else, value, key, increments);
+  } else if (spec.kind === 'array') {
+    if (Array.isArray(value)) value.forEach((item, i) => seedFromValue(spec.item, item, `${key}[${i}]`, increments));
+  } else if (spec.kind === 'object' && value !== null && typeof value === 'object') {
+    for (const [name, nested] of Object.entries(spec.fields)) seedFromValue(nested, (value as Record<string, unknown>)[name], `${key}.${name}`, increments);
+  }
 }
 
 /** Fast-forwards `increments` from the highest `number.increment` value already present among `records`, so newly appended/created records continue counting instead of restarting. */
@@ -235,15 +255,6 @@ export function seedIncrementCounters(
   increments: IncrementCounters,
 ): void {
   for (const [fieldName, spec] of Object.entries(fields)) {
-    if (isIncrementField(spec)) {
-      // A conditional's non-increment branch (e.g. `else: null`) stores a
-      // non-number for that record; the `typeof v === 'number'` guard
-      // below already skips those when finding the existing max.
-      const maxExisting = records.reduce((max, r) => {
-        const v = r[fieldName];
-        return typeof v === 'number' && v > max ? v : max;
-      }, 0);
-      increments.seed(`${entity}.${fieldName}`, maxExisting);
-    }
+    for (const record of records) seedFromValue(spec, record[fieldName], `${entity}.${fieldName}`, increments);
   }
 }

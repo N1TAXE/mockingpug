@@ -23,6 +23,8 @@ export interface ReconciliationPlan {
   fixturesChanged: boolean;
   /** `literal` array was added, removed, or edited: reapply it positionally. */
   literalChanged: boolean;
+  /** The configured seed differs from the one the data was generated with. `false` when the stored one is unknown (older store). */
+  seedChanged: boolean;
 }
 
 export function planReconciliation(
@@ -44,6 +46,7 @@ export function planReconciliation(
       // of this flag, so `true` here just means "don't treat this as a no-op."
       fixturesChanged: true,
       literalChanged: true,
+      seedChanged: false,
     };
   }
 
@@ -55,7 +58,7 @@ export function planReconciliation(
     const previousHash = previous.fieldsHash[field];
     if (previousHash === undefined) {
       addedFields.push(field);
-    } else if (previousHash !== current.fieldsHash[field]) {
+    } else if (previousHash !== current.fieldsHash[field] || (previous.objectPools?.[field] ?? current.objectPools?.[field]) !== current.objectPools?.[field]) {
       changedFields.push(field);
     } else {
       unchangedFields.push(field);
@@ -75,6 +78,7 @@ export function planReconciliation(
     unchangedFields,
     fixturesChanged: previous.fixturesHash !== current.fixturesHash,
     literalChanged: previous.literalHash !== current.literalHash,
+    seedChanged: previous.seed !== undefined && current.seed !== undefined && previous.seed !== current.seed,
   };
 }
 
@@ -87,7 +91,8 @@ export function isNoopPlan(plan: ReconciliationPlan): boolean {
     plan.removedFields.length === 0 &&
     plan.changedFields.length === 0 &&
     !plan.fixturesChanged &&
-    !plan.literalChanged
+    !plan.literalChanged &&
+    !plan.seedChanged
   );
 }
 

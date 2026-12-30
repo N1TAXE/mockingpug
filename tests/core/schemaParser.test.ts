@@ -70,6 +70,7 @@ describe('parseEntitySchema : validation', () => {
     } catch (error) {
       expect((error as SchemaError).code).toBe('MP-SCHEMA-007');
     }
+    expect(() => parseEntitySchema('user', 'x', { amount: 1.5, data: {} })).toThrow(expect.objectContaining({ code: 'MP-SCHEMA-007' }));
   });
 
   it('throws SchemaError when "data" is missing or invalid', () => {

@@ -410,7 +410,7 @@ async function runEffects(route: Extract<Route, { kind: 'action' }>, b: BindCtx,
     if (!entity) {
       const stored = await ctx.store.load(table);
       const schema = ctx.schemas[table];
-      const meta = stored?.meta ?? (schema ? computeEntityMeta(schema.amount, schema.data, schema.fixtures, schema.literal, ctx.customDictionaries) : ({} as StoredEntity['meta']));
+      const meta = stored?.meta ?? (schema ? computeEntityMeta(schema.amount, schema.data, schema.fixtures, schema.literal, ctx.customDictionaries, ctx.seed) : ({} as StoredEntity['meta']));
       entity = { meta, records: [...((stored?.records ?? []) as StoredRecord[])] };
       cache.set(table, entity);
     }
