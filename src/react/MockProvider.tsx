@@ -44,6 +44,28 @@ function readStoredMode(storageKey: string | null): MockMode | null {
   return value === 'mock' || value === 'off' ? value : null;
 }
 
+interface Lifecycle {
+  /** The mount that decides whether the worker runs: the latest one. */
+  owner?: object;
+  queue: Promise<void>;
+}
+
+const lifecycles = new WeakMap<MockWorker, Lifecycle>();
+
+/**
+ * Starts and stops of one worker, one after another: MSW throws ("cannot
+ * configure an already enabled network") when they overlap. Kept per worker,
+ * not per component, because React may replace one mount with another at once:
+ * StrictMode's dev-only mount -> cleanup -> mount, a hot reload, a new `key`.
+ * The replaced mount must leave the worker running, since requests sent by the
+ * new children while it's stopped are never answered.
+ */
+function lifecycleOf(worker: MockWorker): Lifecycle {
+  let lifecycle = lifecycles.get(worker);
+  if (!lifecycle) lifecycles.set(worker, (lifecycle = { queue: Promise.resolve() }));
+  return lifecycle;
+}
+
 /**
  * Owns the MSW worker's lifecycle (start on `mode: 'mock'`, stop on
  * `mode: 'off'`) and exposes a small context
@@ -89,26 +111,13 @@ export function MockProvider({
     ctx.requestBypass = requestBypassRef.current;
   }
 
-  // Chains every mode transition onto a single ref-held promise instead of
-  // firing `worker.start()`/`worker.stop()` directly from the effect. Plain
-  // fire-and-forget calls race under React StrictMode's dev-only
-  // mount -> cleanup -> mount double-invoke: the first (fake) mount's
-  // `worker.start()` is still in flight when its cleanup calls
-  // `worker.stop()`, and the second (real) mount's `worker.start()` fires
-  // before the first has settled — MSW's `setupWorker()` throws
-  // ("cannot configure an already enabled network") when a `start()`
-  // overlaps another in-flight `start()`/`stop()` this way. Serializing
-  // through `lifecycleRef` guarantees each transition fully settles before
-  // the next begins, and `cancelled` lets a transition superseded before
-  // its turn comes up (the fake mount, cleaned up synchronously before any
-  // promise settles) skip calling `worker.start()` at all.
-  const lifecycleRef = useRef<Promise<void>>(Promise.resolve());
-
   useEffect(() => {
-    let cancelled = false;
+    const lifecycle = lifecycleOf(worker);
+    const owner = {};
+    lifecycle.owner = owner;
 
-    lifecycleRef.current = lifecycleRef.current.then(async () => {
-      if (cancelled) return;
+    lifecycle.queue = lifecycle.queue.then(async () => {
+      if (lifecycle.owner !== owner) return;
       if (mode === 'mock') {
         try {
           await worker.start({ onUnhandledRequest: 'bypass' });
@@ -121,9 +130,8 @@ export function MockProvider({
     });
 
     return () => {
-      cancelled = true;
-      lifecycleRef.current = lifecycleRef.current.then(() => {
-        worker.stop();
+      lifecycle.queue = lifecycle.queue.then(() => {
+        if (lifecycle.owner === owner) worker.stop();
       });
     };
   }, [mode, worker]);
