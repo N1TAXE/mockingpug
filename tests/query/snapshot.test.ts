@@ -71,6 +71,23 @@ describe('importSnapshot', () => {
     expect(after!.records).toEqual([{ id: 999, name: 'Imported User' }]);
   });
 
+  it('rejects a malformed snapshot as a whole, before saving any of it', async () => {
+    const ctx = await makeCtx();
+    const before = await exportSnapshot(ctx);
+    const good = { ...before.user!, records: [{ id: 5 }] };
+    const other = Object.keys(ctx.schemas).find((name) => name !== 'user');
+    for (const bad of [null, [], 'x', { user: null }, { user: { records: [] } }, { user: { meta: {}, records: [] } }, { user: { ...good, records: [1] } }, ...(other ? [{ user: good, [other]: {} }] : [])]) {
+      await expect(importSnapshot(ctx, bad as never)).rejects.toMatchObject({ code: 'MP-REQ-004', status: 400 });
+    }
+    expect(await exportSnapshot(ctx)).toEqual(before);
+  });
+
+  it('ignores names inherited from Object.prototype', async () => {
+    const ctx = await makeCtx();
+    await importSnapshot(ctx, { constructor: { meta: {}, records: [] } } as never);
+    expect(await ctx.store.listEntities()).not.toContain('constructor');
+  });
+
   it('silently skips an entity name not present in ctx.schemas', async () => {
     const ctx = await makeCtx();
     await importSnapshot(ctx, {

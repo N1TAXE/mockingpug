@@ -275,7 +275,7 @@ function panelHeader(o: HeaderOpts): HTMLElement {
 }
 
 // ── Data window (draggable per-entity records viewer/editor) ──────────────────
-interface DataWindowHandle { el: HTMLElement; setZ: (z: number) => void; reclamp: () => void; entity: string; id: string; }
+interface DataWindowHandle { el: HTMLElement; setZ: (z: number) => void; reclamp: () => void; reload: () => Promise<void>; entity: string; id: string; }
 function createDataWindow(
   props: DevtoolsPanelProps,
   entity: string,
@@ -298,8 +298,14 @@ function createDataWindow(
   });
   const body = el('div', { style: { position: 'relative', width: '100%', flex: '1 1 auto', minHeight: '0', overflow: 'hidden' } });
 
-  void props.onFetchRecords(entity).then((r) => { records = r; render(); });
-  void props.onPeekOneShotOverride(entity).then((entry) => { failArmed = Boolean(entry?.failNext); render(); });
+  /** Runs something that yields fresh records; a failure is shown instead of an endless "loading…". */
+  async function show(load: Promise<unknown[]>): Promise<void> {
+    try { records = await load; error = null; } catch (err) { error = err instanceof Error ? err.message : 'Failed to load.'; }
+    render();
+  }
+  const reload = () => show(props.onFetchRecords(entity));
+  void reload();
+  props.onPeekOneShotOverride(entity).then((entry) => { failArmed = Boolean(entry?.failNext); render(); }, () => {});
 
   function onPointerDown(e: PointerEvent) {
     hooks.onFocus();
@@ -324,7 +330,7 @@ function createDataWindow(
     await props.onArmOneShotOverride(entity, { delayNext: ms });
     delayDraft = ''; render();
   }
-  async function handleReset() { records = await props.onResetEntity(entity); render(); }
+  const handleReset = () => show(props.onResetEntity(entity));
   function startEdit() { editText = JSON.stringify(records, null, 2); error = null; render(); }
   function cancelEdit() { editText = null; error = null; render(); }
   async function saveEdit() {
@@ -332,6 +338,13 @@ function createDataWindow(
     let parsed: unknown;
     try { parsed = JSON.parse(editText); } catch { error = 'Invalid JSON.'; render(); return; }
     if (!Array.isArray(parsed)) { error = 'Must be a JSON array of records.'; render(); return; }
+    // Only edits can be saved here, so say so rather than drop the rest silently.
+    const key = (r: unknown) => recordId(r) ?? JSON.stringify(r);
+    const before = new Set((records ?? []).map(key));
+    const after = new Set(parsed.map(key));
+    if (parsed.length !== (records ?? []).length || after.size !== before.size || [...after].some((k) => !before.has(k))) {
+      error = 'Records can only be edited here, not added, removed or given another id. Use the API for that.'; render(); return;
+    }
     saving = true; error = null; render();
     try {
       const originalById = new Map((records ?? []).map((r) => [recordId(r), r]));
@@ -402,7 +415,7 @@ function createDataWindow(
       body.append(pre, textarea);
       queueMicrotask(() => textarea.focus());
     } else if (records === null) {
-      body.append(el('div', { text: 'loading…', style: { margin: '0', padding: '16px', fontFamily: FONT_CODE, fontSize: '14px', color: TEXT } }));
+      body.append(el('div', { text: error === null ? 'loading…' : '', style: { margin: '0', padding: '16px', fontFamily: FONT_CODE, fontSize: '14px', color: TEXT } }));
     } else {
       const scroll = el('div', { style: { position: 'absolute', inset: '0', overflow: 'auto' } });
       records.forEach((record, index) => {
@@ -434,6 +447,7 @@ function createDataWindow(
     id,
     setZ: (z) => { root.style.zIndex = String(z); },
     reclamp: () => { pos = clampPos(pos.x, pos.y); applyPos(); },
+    reload,
   };
 }
 
@@ -531,7 +545,8 @@ export function mountDevtoolsPanel(target: HTMLElement, initialProps: DevtoolsPa
     order = order.filter((e) => e !== id);
   }
 
-  async function resetAllEntities() { for (const entity of Object.keys(props.entities)) await props.onResetEntity(entity); }
+  const reloadWindows = () => Promise.all(windows.map((w) => w.reload()));
+  async function resetAllEntities() { for (const entity of Object.keys(props.entities)) await props.onResetEntity(entity); await reloadWindows(); }
   async function handleExport() {
     const snapshot = await props.onExportSnapshot();
     const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
@@ -545,7 +560,7 @@ export function mountDevtoolsPanel(target: HTMLElement, initialProps: DevtoolsPa
     input.value = '';
     if (!file) return;
     importError = null;
-    try { await props.onImportSnapshot(JSON.parse(await file.text()) as StoreSnapshot); }
+    try { await props.onImportSnapshot(JSON.parse(await file.text()) as StoreSnapshot); await reloadWindows(); }
     catch { importError = 'Invalid snapshot file.'; renderPanel(); }
   }
 

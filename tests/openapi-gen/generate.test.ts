@@ -1,3 +1,7 @@
+import { executeRoute } from '../../src/query/executeRoute.js';
+import { MemoryStoreAdapter } from '../../src/store/memoryAdapter.js';
+import { generateAll } from '../../src/generator/index.js';
+import { matchRoute } from '../../src/core/routes.js';
 import { describe, expect, it } from 'vitest';
 import { generateOpenApiSpec } from '../../src/openapi-gen/generate.js';
 import { DEFAULT_CONFIG } from '../../src/cli/mockConfig.js';
@@ -275,12 +279,53 @@ describe('generateOpenApiSpec : REST surface', () => {
 
   it('reflects a response.envelope template ($payload/$meta/listKey + literals)', () => {
     const config: MockConfig = { ...DEFAULT_CONFIG, response: { envelope: { rows: '$payload', page_info: '$meta', errors: [] }, listKey: 'items' } };
-    const spec = generateOpenApiSpec(entities, undefined, config);
-    const body = (paths(spec)['/user']!.get as any).responses['200'].content['application/json'].schema;
-    expect(body.properties.rows).toEqual({ type: 'object', properties: { items: { type: 'array', items: { $ref: '#/components/schemas/User' } } } });
+    const routes = [{ id: 'u', kind: 'list', method: 'GET', path: '/users', from: 'user' }, { id: 'r', kind: 'resource', table: 'user', path: '/user', methods: ['list'] }] as any;
+    const spec = generateOpenApiSpec(entities, routes, config);
+    // Legacy `resource` CRUD isn't enveloped (see executeRoute.test.ts).
+    expect(Object.keys((paths(spec)['/user']!.get as any).responses['200'].content['application/json'].schema.properties)).toEqual(['data', 'meta']);
+    const body = (paths(spec)['/users']!.get as any).responses['200'].content['application/json'].schema;
+    expect(body.properties.rows).toEqual({ type: 'object', properties: { items: { type: 'array', items: expect.objectContaining({ type: 'object' }) } } });
     expect(body.properties.page_info).toEqual({ $ref: '#/components/schemas/PageMeta' });
     expect(body.properties.errors).toEqual({ const: [] });
     expect(schemas(spec)).toHaveProperty('PageMeta');
+  });
+
+  it('documents what executeRoute really returns: envelopes on every kind, paginate: false as a bare array', async () => {
+    const routes = [
+      { id: 'one', kind: 'one', method: 'GET', path: '/users/:id', from: 'user', where: { id: ':id' }, select: ['id'] },
+      { id: 'all', kind: 'list', method: 'GET', path: '/all', from: 'user', select: ['id'], paginate: false },
+      { id: 'map', kind: 'mutation', method: 'POST', path: '/users', response: '{"ok":true}' },
+      { id: 'mix', kind: 'composite', method: 'GET', path: '/mix', shape: { me: { from: 'user', first: true, select: ['id'] } } },
+    ] as Route[];
+    const schemaOf = (spec: any, path: string, method = 'get') => paths(spec)[path]![method] as any;
+    const plain = generateOpenApiSpec(entities, routes, DEFAULT_CONFIG);
+    const all = schemaOf(plain, '/all');
+    expect(all.responses['200'].content['application/json'].schema.type).toBe('array');
+    expect((all.parameters as { name: string }[]).map((p) => p.name)).not.toContain('page');
+
+    const response = { envelope: { result: '$payload', info: '$meta' } };
+    const spec = generateOpenApiSpec(entities, routes, { ...DEFAULT_CONFIG, response });
+    const store = new MemoryStoreAdapter();
+    await generateAll(entities as any, store, { seed: 's', customDictionaries: { role: [{ value: 'A' }] } });
+    const ctx = { schemas: entities, store, pagination: DEFAULT_CONFIG.pagination, seed: 's', response } as any;
+    for (const [method, path, url] of [['get', '/users/{id}', '/users/1'], ['get', '/all', '/all'], ['post', '/users', '/users'], ['get', '/mix', '/mix']] as const) {
+      const match = matchRoute(method.toUpperCase(), `/api${url}`, routes)!;
+      const id = ((await store.load('user'))!.records[0] as any).id;
+      if (match.params.id) match.params.id = String(id);
+      const body = await (await executeRoute(match, new Request(`http://x/api${url}`, { method: method.toUpperCase() }), ctx)).json();
+      const documented = schemaOf(spec, path, method).responses['200'].content['application/json'].schema;
+      expect(Object.keys(documented.properties), path).toEqual(Object.keys(body));
+      expect(body.info).toBeNull();
+      expect(documented.properties.info).toEqual({ type: 'null' });
+    }
+  });
+
+  it('a table named "error" keeps its own component next to the shared error one', () => {
+    const table = { error: { name: 'error', file: 'x', amount: 1, data: { id: { kind: 'uuid' } } } } as any;
+    const spec = generateOpenApiSpec(table, undefined, DEFAULT_CONFIG);
+    expect((schemas(spec).Error as any).properties).toHaveProperty('error');
+    expect((schemas(spec).ErrorRecord as any).properties).toHaveProperty('id');
+    expect(JSON.stringify(paths(spec)['/error/{id}'])).toContain('#/components/schemas/ErrorRecord');
   });
 
   it('reflects a per-route responseShape.meta on a list operation', () => {

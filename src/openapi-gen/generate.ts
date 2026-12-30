@@ -1,4 +1,5 @@
 import { expandDataFields } from '../core/expandFields.js';
+import { pascalCase } from '../core/naming.js';
 import { defaultRoutes, routeEntity, type Route } from '../core/routes.js';
 import type { CustomDictionaryEntry, EntitySchema, FieldSpec } from '../core/types.js';
 import type { MockConfig } from '../cli/mockConfig.js';
@@ -9,17 +10,16 @@ export type OpenApiConfig = Pick<MockConfig, 'baseUrl' | 'pagination' | 'respons
 /** A JSON Schema fragment (OpenAPI 3.1 schemas are JSON Schema 2020-12), kept as a plain object rather than a typed union: the shapes involved are small and ad hoc, a full JSON Schema type wouldn't earn its keep here. */
 export type JsonSchema = Record<string, unknown>;
 
-/** `blogpost` -> `Blogpost`, `blog-post`/`blog_post` -> `BlogPost`: matches `types-gen`'s naming so a `$ref`'d schema name lines up with the generated TS interface name for the same entity. */
-export function pascalCase(entityName: string): string {
-  return entityName
-    .split(/[-_]/)
-    .filter(Boolean)
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-    .join('');
+const SHARED_COMPONENTS = new Set(['Error', 'PageMeta', 'OffsetMeta', 'CursorMeta']);
+
+/** Component name of a table: the interface name `types-gen` gives it, unless one of the spec's own components has that name. */
+export function componentName(entityName: string): string {
+  const name = pascalCase(entityName);
+  return SHARED_COMPONENTS.has(name) ? `${name}Record` : name;
 }
 
 function schemaRef(entityName: string): JsonSchema {
-  return { $ref: `#/components/schemas/${pascalCase(entityName)}` };
+  return { $ref: `#/components/schemas/${componentName(entityName)}` };
 }
 
 /** All-primitive custom dictionaries become an `enum`; anything else falls back to a bare `string`, same fallback `types-gen`'s `customDictionaryType()` uses. */
@@ -315,6 +315,16 @@ function listParameters(
   return params;
 }
 
+/** `payload` inside the effective `response.envelope` (`$payload`/`$meta`), or as is when there's none: the same wrapping `executeRoute` does. */
+function enveloped(payload: JsonSchema, meta: JsonSchema, response: MockConfig['response']): JsonSchema {
+  if (!response?.envelope) return payload;
+  const nested: JsonSchema = response.listKey !== undefined && payload.type === 'array' ? { type: 'object', properties: { [response.listKey]: payload } } : payload;
+  return templateSchema(response.envelope, (name) => (name === 'payload' ? nested : name === 'meta' ? meta : {}));
+}
+
+/** Single-record and composite responses have no meta. */
+const NO_META: JsonSchema = { type: 'null' };
+
 /**
  * The list response body schema. Reflects the effective `response` config: a
  * `response.meta` template reshapes the meta object; a `response.envelope`
@@ -323,18 +333,12 @@ function listParameters(
  */
 function listEnvelope(itemsSchema: JsonSchema, config: OpenApiConfig, response: MockConfig['response']): JsonSchema {
   const items: JsonSchema = { type: 'array', items: itemsSchema };
-  if (config.pagination.strategy === false) return items;
-
+  const { strategy } = config.pagination;
   const metaSchema: JsonSchema =
-    response?.meta !== undefined
-      ? metaTemplateSchema(response.meta)
-      : { $ref: `#/components/schemas/${metaSchemaName(config.pagination.strategy)}` };
+    strategy === false ? NO_META : response?.meta !== undefined ? metaTemplateSchema(response.meta) : { $ref: `#/components/schemas/${metaSchemaName(strategy)}` };
 
-  if (response?.envelope !== undefined) {
-    const payloadSchema: JsonSchema = response.listKey !== undefined ? { type: 'object', properties: { [response.listKey]: items } } : items;
-    return templateSchema(response.envelope, (name) => (name === 'payload' ? payloadSchema : name === 'meta' ? metaSchema : {}));
-  }
-
+  if (response?.envelope) return enveloped(items, metaSchema, response);
+  if (strategy === false) return items;
   if (!config.pagination.envelope) return items; // bare array + X-* headers
   return { type: 'object', properties: { data: items, meta: metaSchema } };
 }
@@ -414,7 +418,7 @@ function resourcePaths(route: Extract<Route, { kind: 'resource' }>, entities: Re
   const single: JsonSchema = { parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }] };
 
   if (route.methods.includes('list')) {
-    collection.get = { tags: [tag], summary: `List "${route.table}" records`, parameters: listParameters(schema, entities, config, customDictionaries), responses: { '200': { description: 'OK', ...jsonContent(listEnvelope(ref, config, effectiveResponse(route, config))), ...(listHeaders ? { headers: listHeaders } : {}) } } };
+    collection.get = { tags: [tag], summary: `List "${route.table}" records`, parameters: listParameters(schema, entities, config, customDictionaries), responses: { '200': { description: 'OK', ...jsonContent(listEnvelope(ref, config, { meta: effectiveResponse(route, config)?.meta })), ...(listHeaders ? { headers: listHeaders } : {}) } } };
   }
   if (route.methods.includes('create')) {
     collection.post = { tags: [tag], summary: `Create a "${route.table}" record`, description: 'Generates a fully-formed record and merges the request body over it, so a minimal or empty body still yields a complete record.', requestBody: { required: false, ...jsonContent(ref) }, responses: { '201': { description: 'Created', ...jsonContent(ref) } } };
@@ -444,17 +448,20 @@ function addRouteOperation(paths: Record<string, JsonSchema>, route: Route, enti
   const tag = routeEntity(route);
   const params = pathParamObjects(route.path);
   const base: JsonSchema = { ...(tag ? { tags: [tag] } : {}), ...(route.description ? { description: route.description } : {}), ...(params.length ? { parameters: params } : {}) };
+  const response = effectiveResponse(route, config);
+  const wrapped = (payload: JsonSchema): JsonSchema => jsonContent(enveloped(payload, NO_META, response));
   let op: JsonSchema;
 
   if (route.kind === 'list') {
     const items = projectedSchema(route.from, route.select, route.include, entities, customDictionaries);
-    const listHeaders = listResponseHeaders(config);
-    op = { ...base, summary: `List from "${route.from}"`, parameters: [...params, ...listParameters(entities[route.from] ?? { data: {} } as EntitySchema, entities, config, customDictionaries, route.filterable)], responses: { '200': { description: 'OK', ...jsonContent(listEnvelope(items, config, effectiveResponse(route, config))), ...(listHeaders ? { headers: listHeaders } : {}) } } };
+    const paged: OpenApiConfig = { ...config, pagination: route.paginate === false ? { ...config.pagination, strategy: false } : { ...config.pagination, ...route.paginate } };
+    const listHeaders = response?.envelope ? undefined : listResponseHeaders(paged);
+    op = { ...base, summary: `List from "${route.from}"`, parameters: [...params, ...listParameters(entities[route.from] ?? { data: {} } as EntitySchema, entities, paged, customDictionaries, route.filterable)], responses: { '200': { description: 'OK', ...jsonContent(listEnvelope(items, paged, response)), ...(listHeaders ? { headers: listHeaders } : {}) } } };
   } else if (route.kind === 'one') {
     const schema = projectedSchema(route.from, route.select, route.include, entities, customDictionaries);
-    op = { ...base, summary: `Get one from "${route.from}"`, responses: { '200': { description: 'OK', ...jsonContent(schema) }, '404': errorResponse('No record matched.') } };
+    op = { ...base, summary: `Get one from "${route.from}"`, responses: { '200': { description: 'OK', ...wrapped(schema) }, '404': errorResponse('No record matched.') } };
   } else if (route.kind === 'mutation') {
-    const responseSchema = route.response !== undefined ? exampleContent(route.response) : route.from ? jsonContent(projectedSchema(route.from, route.select, undefined, entities, customDictionaries)) : jsonContent({ type: 'object' });
+    const responseSchema = route.response !== undefined ? (response?.envelope ? wrapped({ examples: [parseExample(route.response)] }) : exampleContent(route.response)) : wrapped(route.from ? projectedSchema(route.from, route.select, undefined, entities, customDictionaries) : { type: 'object' });
     op = { ...base, summary: `${route.method} ${route.path}`, description: `${route.description ?? ''} A mock method map: responds 200 without changing stored data.`.trim(), ...(route.body !== undefined ? { requestBody: { required: false, ...exampleContent(route.body) } } : {}), responses: { '200': { description: 'OK', ...responseSchema } } };
   } else if (route.kind === 'composite') {
     const properties: Record<string, JsonSchema> = {};
@@ -462,7 +469,7 @@ function addRouteOperation(paths: Record<string, JsonSchema>, route: Route, enti
       const one = projectedSchema(slot.from, slot.select, slot.include, entities, customDictionaries);
       properties[key] = slot.first ? one : { type: 'array', items: one };
     }
-    op = { ...base, summary: `Composite from ${Object.values(route.shape).map((s) => s.from).join(', ')}`, responses: { '200': { description: 'OK', ...jsonContent({ type: 'object', properties }) } } };
+    op = { ...base, summary: `Composite from ${Object.values(route.shape).map((s) => s.from).join(', ')}`, responses: { '200': { description: 'OK', ...wrapped({ type: 'object', properties }) } } };
   } else if (route.kind === 'action') {
     const respond = route.respond;
     const status = 'status' in respond ? String(respond.status) : '200';
@@ -470,8 +477,8 @@ function addRouteOperation(paths: Record<string, JsonSchema>, route: Route, enti
       'status' in respond
         ? { content: { 'application/json': { example: respond.body } } }
         : 'from' in respond
-          ? jsonContent(respond.first ? projectedSchema(respond.from, respond.select, undefined, entities, customDictionaries) : { type: 'array', items: projectedSchema(respond.from, respond.select, undefined, entities, customDictionaries) })
-          : jsonContent({ type: 'object' });
+          ? wrapped(respond.first ? projectedSchema(respond.from, respond.select, undefined, entities, customDictionaries) : { type: 'array', items: projectedSchema(respond.from, respond.select, undefined, entities, customDictionaries) })
+          : wrapped({ type: 'object' });
     op = { ...base, summary: `Action ${route.method} ${route.path}`, description: `${route.description ?? ''} Writes via ${route.effects.length} effect(s).`.trim(), responses: { [status]: { description: 'OK', ...content } } };
   } else {
     // static
@@ -481,15 +488,17 @@ function addRouteOperation(paths: Record<string, JsonSchema>, route: Route, enti
   paths[path] = { ...(paths[path] ?? {}), [method]: op };
 }
 
-/** `content` with a parsed JSON `example` (mutation `body`/`response` are JSON text). Falls back to a raw string example if it doesn't parse. */
-function exampleContent(jsonText: string): JsonSchema {
-  let example: unknown;
+/** Mutation `body`/`response` are JSON text. Falls back to the raw string if it doesn't parse. */
+function parseExample(jsonText: string): unknown {
   try {
-    example = JSON.parse(jsonText);
+    return JSON.parse(jsonText);
   } catch {
-    example = jsonText;
+    return jsonText;
   }
-  return { content: { 'application/json': { example } } };
+}
+
+function exampleContent(jsonText: string): JsonSchema {
+  return { content: { 'application/json': { example: parseExample(jsonText) } } };
 }
 
 export interface GenerateOpenApiSpecOptions {
@@ -526,7 +535,7 @@ export function generateOpenApiSpec(
 
   const schemas: Record<string, JsonSchema> = { Error: ERROR_SCHEMA };
   for (const schema of Object.values(entities).sort((a, b) => a.name.localeCompare(b.name))) {
-    schemas[pascalCase(schema.name)] = entitySchemaComponent(schema, entities, customDictionaries, writeOnly.get(schema.name));
+    schemas[componentName(schema.name)] = entitySchemaComponent(schema, entities, customDictionaries, writeOnly.get(schema.name));
   }
   // Register the default meta component only if it's actually referenced. A
   // `response.meta` / `responseShape.meta` template inlines the meta at each use

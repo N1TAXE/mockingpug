@@ -1,4 +1,4 @@
-import { pascalCase, type JsonSchema } from './generate.js';
+import { componentName, type JsonSchema } from './generate.js';
 
 /**
  * A dependency-free, single-file HTML API reference, rendered once at
@@ -163,7 +163,7 @@ export function renderDocsHtml(spec: JsonSchema): string {
         )
         .join('');
       if (!operations) return '';
-      const schemaName = pascalCase(group);
+      const schemaName = componentName(group);
       const heading = group === OTHER ? 'Other' : group;
       const schemaTable = group !== OTHER && schemas[schemaName]
         ? `<h4>Schema</h4>${schemaPropertiesTable({ $ref: `#/components/schemas/${schemaName}` }, schemas)}`

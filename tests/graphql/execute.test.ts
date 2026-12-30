@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { parseEntitySchema } from '../../src/core/index.js';
 import { MemoryStoreAdapter } from '../../src/store/memoryAdapter.js';
 import { generateAll, type SchemaBundle } from '../../src/generator/index.js';
 import { DEFAULT_CONFIG } from '../../src/cli/mockConfig.js';
@@ -103,6 +104,54 @@ describe('executeGraphQL', () => {
       ctx,
     );
     expect((delMiss.data as { deleteUser: boolean }).deleteUser).toBe(false);
+  });
+
+  it('resolves relations below the first level, loading each table once', async () => {
+    const deep: SchemaBundle = {
+      ...schemas,
+      post: { ...schemas.post!, data: { ...schemas.post!.data, comments: { kind: 'crossRef', entity: 'comment' } } },
+      comment: { name: 'comment', file: 'x', amount: 20, data: { id: { kind: 'number', mode: 'increment' }, postId: { kind: 'crossRef', entity: 'post', field: 'id' } } },
+    };
+    const store = new MemoryStoreAdapter();
+    await generateAll(deep, store, { seed: 'gql' });
+    const ctx: QueryContext = { schemas: deep, store, pagination: DEFAULT_CONFIG.pagination, seed: 'gql' };
+    const load = vi.spyOn(store, 'load');
+    const r = await executeGraphQL({ query: '{ users { posts { id comments { postId } } } }' }, ctx);
+    expect(r.errors).toBeUndefined();
+    const posts = (r.data as any).users.flatMap((u: any) => u.posts) as { id: number; comments: { postId: number }[] }[];
+    expect(posts.flatMap((p) => p.comments)).toHaveLength(20);
+    for (const p of posts) for (const c of p.comments) expect(c.postId).toBe(p.id);
+    expect(load.mock.calls.filter(([entity]) => entity === 'comment')).toHaveLength(1);
+  });
+
+  it('names the tables whose GraphQL names collide', async () => {
+    const table = (name: string) => ({ name, file: 'x', amount: 1, data: { id: { kind: 'uuid' as const } } });
+    const bundle = (...names: string[]) => Object.fromEntries(names.map((n) => [n, table(n)]));
+    for (const names of [['user', 'users'], ['blog-post', 'blog_post'], ['query'], ['1st']]) {
+      expect(() => generateGraphQLSDL(bundle(...names)), names.join()).toThrow(expect.objectContaining({ code: 'MP-GQL-001' }));
+    }
+    const ctx: QueryContext = { schemas: bundle('user', 'users'), store: new MemoryStoreAdapter(), pagination: DEFAULT_CONFIG.pagination, seed: 's' };
+    const r = await executeGraphQL({ query: '{ users { id } }' }, ctx);
+    expect(r.errors![0]!.message).toMatch(/table "users".*table "user"/s);
+  });
+
+  it('maps every field kind to a GraphQL type', () => {
+    const dictionaries = { level: [{ value: 1 }], flag: [{ value: true }], role: [{ value: 'A' }] };
+    const parsed = parseEntitySchema('item', 'x', {
+      amount: 1,
+      data: {
+        n: 'enum[1,2]', s: 'enum[a,b]', mixed: 'enum[1,b]', tags: 'array[lorem].2', level: 'level', flag: 'flag', role: 'role',
+        maybe: { when: { n: 1 }, then: 'number', else: 'number' }, either: { when: { n: 1 }, then: 'number', else: 'lorem' },
+        obj: { a: 'uuid' }, on: 'boolean', slug: 'slugify[s,-]', 'not-gql': 'uuid', gone: 'data.nope', self: 'data.item.self',
+      },
+    }, Object.keys(dictionaries));
+    const sdl = generateGraphQLSDL({ item: parsed }, dictionaries);
+    const types = Object.fromEntries([...sdl.matchAll(/^  (\w+): (\S+)$/gm)].map((m) => [m[1], m[2]]));
+    expect(types).toEqual({
+      n: 'Float', s: 'String', mixed: 'String', tags: '[String]', level: 'Float', flag: 'Boolean', role: 'String', maybe: 'Float', either: 'JSON',
+      obj: 'JSON', on: 'Boolean', slug: 'String', gone: 'JSON', self: 'JSON',
+    });
+    expect(sdl).not.toContain('Mutation'); // no id, nothing to address a record by
   });
 
   it('reports a GraphQL error for an unknown field instead of throwing', async () => {

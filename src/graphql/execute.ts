@@ -1,5 +1,6 @@
-import { graphql, type ExecutionResult, type GraphQLSchema } from 'graphql';
-import { RequestError } from '../core/index.js';
+import { defaultFieldResolver, graphql, type ExecutionResult, type GraphQLFieldResolver, type GraphQLSchema } from 'graphql';
+import { MockingpugError, RequestError } from '../core/index.js';
+import { pascalCase } from '../core/naming.js';
 import {
   listRecords,
   getRecordById,
@@ -9,28 +10,14 @@ import {
   type QueryContext,
 } from '../query/index.js';
 import type { SchemaBundle } from '../generator/index.js';
-import { buildGraphQLSchema } from './schema.js';
+import { resolveBareRelation } from '../query/resolver.js';
+import { buildGraphQLSchema, camelCase, pluralField } from './schema.js';
 
 /** A GraphQL-over-HTTP request body (the shape every GraphQL client POSTs). */
 export interface GraphQLRequestBody {
   query?: string;
   variables?: Record<string, unknown> | null;
   operationName?: string | null;
-}
-
-function pascalCase(name: string): string {
-  return name
-    .split(/[-_]/)
-    .filter(Boolean)
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join('');
-}
-function camelCase(name: string): string {
-  const p = pascalCase(name);
-  return p.charAt(0).toLowerCase() + p.slice(1);
-}
-function pluralField(name: string): string {
-  return camelCase(name) + 's';
 }
 
 // The schema depends only on the entity shapes, not on the store, so it's
@@ -108,6 +95,27 @@ function buildRootValue(ctx: QueryContext): Record<string, (args: Args) => unkno
 }
 
 /**
+ * The REST resolvers join bare relations one level deep. Deeper ones
+ * (`users { posts { comments } }`) are resolved here, only when selected.
+ */
+function relationResolver(ctx: QueryContext): GraphQLFieldResolver<unknown, unknown> {
+  const entityByType = new Map(Object.keys(ctx.schemas).map((name) => [pascalCase(name), name]));
+  // A query can't change the store, so each target table is read once. A mutation can, between its fields.
+  const loads = new Map<string, ReturnType<QueryContext['store']['load']>>();
+  return (source, args, context, info) => {
+    const value: unknown = defaultFieldResolver(source, args, context, info);
+    const entity = entityByType.get(info.parentType.name);
+    if (value !== undefined || entity === undefined) return value;
+    return resolveBareRelation(entity, source as Record<string, unknown>, info.fieldName, ctx, (target) => {
+      if (info.operation.operation !== 'query') return ctx.store.load(target);
+      let load = loads.get(target);
+      if (!load) loads.set(target, (load = ctx.store.load(target)));
+      return load;
+    });
+  };
+}
+
+/**
  * Executes one GraphQL request against the mock store. Auto-generates the
  * schema from `ctx.schemas` (cached) and resolves every field through the same
  * store-backed CRUD the REST endpoints use. Returns the standard
@@ -117,8 +125,16 @@ export async function executeGraphQL(body: GraphQLRequestBody, ctx: QueryContext
   if (!body || typeof body.query !== 'string' || body.query.trim() === '') {
     return { errors: [{ message: 'Missing "query" in request body' } as never] };
   }
+  let schema: GraphQLSchema;
+  try {
+    schema = getSchema(ctx);
+  } catch (error) {
+    if (error instanceof MockingpugError) return { errors: [{ message: error.message } as never] };
+    throw error;
+  }
   return graphql({
-    schema: getSchema(ctx),
+    schema,
+    fieldResolver: relationResolver(ctx),
     source: body.query,
     rootValue: buildRootValue(ctx),
     variableValues: body.variables ?? undefined,

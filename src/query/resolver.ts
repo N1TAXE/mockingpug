@@ -16,6 +16,7 @@ import type { StoreAdapter, StoredRecord } from '../store/adapter.js';
 import {
   buildCustomResolver,
   generateNextRecord,
+  isStoredField,
   nextRecordIndex,
   seedIncrementCounters,
   type SchemaBundle,
@@ -108,7 +109,7 @@ async function attachBareRelations(entity: string, records: readonly StoredRecor
   if (records.length === 0) return results;
 
   for (const [fieldName, spec] of Object.entries(ctx.schemas[entity]?.data ?? {})) {
-    if (spec.kind !== 'crossRef' || spec.field !== undefined || spec.fields !== undefined || spec.rename !== undefined) continue;
+    if (spec.kind !== 'crossRef' || isStoredField(spec)) continue;
     const targetSchema = ctx.schemas[spec.entity];
     if (!targetSchema) continue;
     const targetRecords = (await ctx.store.load(spec.entity))?.records ?? [];
@@ -119,6 +120,22 @@ async function attachBareRelations(entity: string, records: readonly StoredRecor
   }
 
   return results;
+}
+
+/** One bare relation of one record, for a transport that joins on demand. `undefined` if the field isn't one. */
+export async function resolveBareRelation(
+  entity: string,
+  record: Readonly<Record<string, unknown>>,
+  fieldName: string,
+  ctx: QueryContext,
+  load: StoreAdapter['load'],
+): Promise<PublicRecord[] | undefined> {
+  const spec = ctx.schemas[entity]?.data[fieldName];
+  if (spec?.kind !== 'crossRef' || isStoredField(spec)) return undefined;
+  const target = ctx.schemas[spec.entity];
+  if (!target) return undefined;
+  const records = (await load(spec.entity))?.records ?? [];
+  return resolveInverseRelation(entity, record.id, spec.entity, target.data, records).map((match) => sanitize(match as StoredRecord));
 }
 
 export async function listRecords(

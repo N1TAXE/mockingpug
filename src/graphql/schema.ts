@@ -1,26 +1,19 @@
 import { buildSchema, GraphQLScalarType, valueFromASTUntyped, type GraphQLSchema } from 'graphql';
+import { SchemaError } from '../core/errors.js';
 import { expandDataFields } from '../core/expandFields.js';
+import { pascalCase } from '../core/naming.js';
 import type { CustomDictionaryEntry, EntitySchema, FieldSpec } from '../core/types.js';
 import type { SchemaBundle } from '../generator/index.js';
 
-/** `blog-post` -> `BlogPost` (a GraphQL type name). */
-function pascalCase(name: string): string {
-  return name
-    .split(/[-_]/)
-    .filter(Boolean)
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join('');
-}
-
 /** `blog-post` -> `blogPost` (a GraphQL query/mutation field name). */
-function camelCase(name: string): string {
+export function camelCase(name: string): string {
   const p = pascalCase(name);
   return p.charAt(0).toLowerCase() + p.slice(1);
 }
 
 // ponytail: naive pluralization (+s). "news" -> "newss", "category" -> "categorys".
 // A per-entity `graphql.listName` override is the upgrade path if it ever bites.
-function pluralField(name: string): string {
+export function pluralField(name: string): string {
   return camelCase(name) + 's';
 }
 
@@ -98,6 +91,28 @@ function gqlType(
   }
 }
 
+const BUILTIN_TYPES = ['Query', 'Mutation', 'Subscription', 'JSON', 'String', 'Int', 'Float', 'Boolean', 'ID'];
+
+/** Different tables can map to one GraphQL name (`blog-post`/`blog_post`, the list of `user` and the record of `users`). Say which, instead of failing on the SDL. */
+function assertDistinctNames(entities: readonly EntitySchema[]): void {
+  const types = new Map(BUILTIN_TYPES.map((name) => [name, 'a built-in GraphQL type']));
+  const queries = new Map<string, string>();
+  const claim = (taken: Map<string, string>, name: string, table: string): void => {
+    const owner = taken.get(name);
+    if (owner !== undefined || !isGqlName(name)) {
+      throw new SchemaError('MP-GQL-001', `table "${table}" can't be exposed over GraphQL: ${owner === undefined ? `"${name}" is not a valid name there` : `its name "${name}" is already used by ${owner}`}`, {
+        hint: 'rename one of the tables, or leave it out of the `schemas` you pass to mockingpug/graphql',
+      });
+    }
+    taken.set(name, `table "${table}"`);
+  };
+  for (const schema of entities) {
+    claim(types, pascalCase(schema.name), schema.name);
+    if (hasIdField(schema)) claim(queries, camelCase(schema.name), schema.name);
+    claim(queries, pluralField(schema.name), schema.name);
+  }
+}
+
 function hasIdField(schema: EntitySchema): boolean {
   return expandDataFields(schema.data).some(([name]) => name === 'id');
 }
@@ -114,6 +129,7 @@ export function generateGraphQLSDL(
   customDictionaries?: Record<string, readonly CustomDictionaryEntry[]>,
 ): string {
   const entities = Object.values(schemas).sort((a, b) => a.name.localeCompare(b.name));
+  assertDistinctNames(entities);
 
   const types = entities.map((schema) => {
     const fields = expandDataFields(schema.data)

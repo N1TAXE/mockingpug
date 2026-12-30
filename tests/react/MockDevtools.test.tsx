@@ -464,7 +464,7 @@ describe('MockDevtools', () => {
     await openList();
 
     const file = new File(
-      [JSON.stringify({ user: { meta: { fields: {} }, records: [{ id: 1, name: 'Imported User' }] } })],
+      [JSON.stringify({ user: { meta: (await ctx.store.load('user'))!.meta, records: [{ id: 1, name: 'Imported User' }] } })],
       'snapshot.json',
       { type: 'application/json' },
     );

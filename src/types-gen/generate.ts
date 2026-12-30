@@ -1,14 +1,6 @@
 import { expandDataFields } from '../core/expandFields.js';
+import { pascalCase } from '../core/naming.js';
 import type { CustomDictionaryEntry, EntitySchema, FieldSpec } from '../core/types.js';
-
-/** `blogpost` -> `Blogpost`, `blog-post`/`blog_post` -> `BlogPost`: a TS-safe interface name for an entity. */
-function pascalCase(entityName: string): string {
-  return entityName
-    .split(/[-_]/)
-    .filter(Boolean)
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-    .join('');
-}
 
 /** A JS identifier-safe field name is emitted bare; anything else (e.g. `"first-name"`) is quoted. */
 function propertyKey(fieldName: string): string {

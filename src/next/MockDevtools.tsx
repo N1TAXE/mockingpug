@@ -30,6 +30,15 @@ interface Snapshot {
   requestBypassAvailable: boolean;
 }
 
+/** The response body, or a thrown error carrying the server's own message. */
+async function readJson<T>(res: Response): Promise<T> {
+  if (res.ok === false) {
+    const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+    throw new Error(body?.error?.message ?? `request failed (${res.status})`);
+  }
+  return (await res.json()) as T;
+}
+
 /**
  * `<MockDevtools>` for the Next.js Route Handler transport: same floating
  * panel as `mockingpug/react`'s, but talks to the devtools sub-API under
@@ -61,13 +70,13 @@ export function MockDevtools({ baseUrl = '/api' }: MockDevtoolsProps = {}) {
 
   async function fetchRecords(entity: string): Promise<unknown[]> {
     const res = await fetch(`${apiBase}/records/${entity}`);
-    const { records } = (await res.json()) as { records: unknown[] };
+    const { records } = await readJson<{ records: unknown[] }>(res);
     return records;
   }
 
   async function resetEntity(entity: string): Promise<unknown[]> {
     const res = await fetch(`${apiBase}/reset/${entity}`, { method: 'POST' });
-    const { records } = (await res.json()) as { records: unknown[] };
+    const { records } = await readJson<{ records: unknown[] }>(res);
     setSnapshot((prev) => ({ ...prev, entities: { ...prev.entities, [entity]: records.length } }));
     return records;
   }
@@ -78,11 +87,7 @@ export function MockDevtools({ baseUrl = '/api' }: MockDevtoolsProps = {}) {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(patch),
     });
-    if (!res.ok) {
-      const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
-      throw new Error(body?.error?.message ?? `Failed to update ${entity}/${id} (${res.status})`);
-    }
-    return (await res.json()) as unknown;
+    return readJson<unknown>(res);
   }
 
   async function updateRuntime(patch: { delay?: number; errorRate?: number }) {
@@ -145,7 +150,7 @@ export function MockDevtools({ baseUrl = '/api' }: MockDevtoolsProps = {}) {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(stored),
     });
-    const { entities } = (await res.json()) as { entities: Record<string, number> };
+    const { entities } = await readJson<{ entities: Record<string, number> }>(res);
     setSnapshot((prev) => ({ ...prev, entities }));
   }
 
