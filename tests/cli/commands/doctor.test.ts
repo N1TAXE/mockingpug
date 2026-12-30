@@ -253,6 +253,30 @@ describe('doctor', () => {
     expect(result.messages[0]).toContain('literal');
   });
 
+  it.each([
+    ['a ref to a missing field', { x: 'data.user.nmae' }, 'MP-VALID-007'],
+    ['a relation inside a nested object', { meta: { userId: 'data.user.id' } }, 'MP-VALID-010'],
+    ['a renamed ref to a missing field', { x: { kind: 'ref', entity: 'user', fields: { a: 'nmae' } } }, 'MP-VALID-007'],
+  ])('fails on %s, exactly where generate fails', async (_name, data, code) => {
+    await writeFiles({
+      'mock/api/user/schema.json': JSON.stringify({ amount: 2, data: { id: 'uuid' } }),
+      'mock/api/post/schema.json': JSON.stringify({ amount: 2, data: { id: 'uuid', ...data } }),
+    });
+    const result = await doctor(dir);
+    expect(result.ok).toBe(false);
+    expect(result.warnings.join()).toContain(code);
+    expect((await generate(dir)).ok).toBe(false);
+  });
+
+  it('accepts what only the cloud editor forbids (hyphenated names, a literal-only table)', async () => {
+    await writeFiles({
+      'mock/api/blog-post/schema.json': JSON.stringify({ amount: 1, data: { id: 'uuid', 'x-tag': 'lorem' } }),
+      'mock/api/plan/schema.json': JSON.stringify({ amount: 1, data: {}, literal: [{ id: 1 }] }),
+    });
+    expect((await doctor(dir)).ok).toBe(true);
+    expect((await generate(dir)).ok).toBe(true);
+  });
+
   describe('--assert-prod-safe', () => {
     it('passes when the build output has no mock markers', async () => {
       await writeFiles(validProject);

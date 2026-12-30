@@ -1,6 +1,7 @@
 import { parseFieldValue } from './conditional.js';
 import { topologicalOrder, type SchemaMap } from './dependencyGraph.js';
 import { MockingpugError } from './errors.js';
+import { expandDataFields } from './expandFields.js';
 import { ENTITY_NAME_RE } from './schemaDsl.js';
 import type { SchemaSource } from './schemaOps.js';
 import type { FieldSpec } from './types.js';
@@ -43,21 +44,33 @@ function checkConditionalOrder(field: string, spec: FieldSpec, fieldOrder: strin
   checkConditionalOrder(field, spec.else, fieldOrder, entity, issues);
 }
 
-/** The cross-ref a field carries, directly or as an array item (`array[data.tags.id].3`). */
-function crossRefOf(spec: FieldSpec): CrossRef | undefined {
-  if (spec.kind === 'crossRef') return spec;
-  if (spec.kind === 'array' && spec.item.kind === 'crossRef') return spec.item;
-  return undefined;
+/**
+ * Every cross-ref a field carries, at any depth, and what in it the generator
+ * can't produce. A plain value (an object's field, an array's item) is built
+ * without access to other tables or sibling fields, so relations, `slugify`
+ * and conditionals don't work there; the one exception is an array of
+ * field-level refs (`array[data.tags.id].3`).
+ */
+function inspect(spec: FieldSpec, plain = false, out = { refs: [] as CrossRef[], unsupported: [] as string[] }) {
+  if (plain && (spec.kind === 'crossRef' || spec.kind === 'slugify' || spec.kind === 'conditional')) {
+    out.unsupported.push(spec.kind === 'crossRef' ? `a relation to "${spec.entity}"` : spec.kind === 'slugify' ? '"slugify"' : 'a conditional field');
+  }
+  if (spec.kind === 'crossRef') out.refs.push(spec);
+  else if (spec.kind === 'array') inspect(spec.item, plain || spec.item.kind !== 'crossRef', out);
+  else if (spec.kind === 'object') for (const nested of Object.values(spec.fields)) inspect(nested, true, out);
+  else if (spec.kind === 'conditional') {
+    inspect(spec.then, plain, out);
+    inspect(spec.else, plain, out);
+  }
+  return out;
 }
 
 /** A bare relation (`data.orders`, no field): a read-time reverse list, never stored. */
 const isInverseRef = (ref: CrossRef): boolean => ref.field === undefined && ref.fields === undefined && ref.rename === undefined;
 
-/** Fields of `table` that hold a forward foreign key to `target`. */
-function foreignKeysTo(parsed: SchemaMap, table: string, target: string): string[] {
-  return Object.entries(parsed[table] ?? {})
-    .filter(([, spec]) => spec.kind === 'crossRef' && spec.entity === target && !isInverseRef(spec))
-    .map(([f]) => f);
+/** Fields a reverse list on `target` can join through: the same ones `resolveInverseRelation` looks at. */
+function foreignKeysTo(fields: Record<string, FieldSpec>, target: string): number {
+  return Object.values(fields).filter((spec) => spec.kind === 'crossRef' && spec.entity === target && spec.field !== undefined).length;
 }
 
 /**
@@ -71,6 +84,8 @@ export function validateSchemas(schema: SchemaSource, options: ValidateSchemasOp
   const issues: SchemaIssue[] = [];
   const parsed: SchemaMap = {};
   const knownCustomTypes = options.knownCustomTypes ?? [];
+  /** Names a generated record of `entity` really has: a multi-pick contributes its outputs, a reverse list nothing. A field that failed to parse counts, it has its own issue. */
+  const outputs = new Map<string, Set<string>>();
 
   for (const [entity, table] of Object.entries(schema.tables)) {
     parsed[entity] = {};
@@ -94,7 +109,7 @@ export function validateSchemas(schema: SchemaSource, options: ValidateSchemasOp
       issues.push({ code: 'MP-VALID-004', entity, message: 'Add at least one field' });
     }
 
-    const fieldOrder = Object.keys(data);
+    const names = new Set<string>();
     for (const [field, dsl] of Object.entries(data)) {
       if (!ENTITY_NAME_RE.test(field)) {
         issues.push({ code: 'MP-VALID-005', entity, field, message: 'Field name: letters, digits and _ only, not starting with a digit' });
@@ -108,13 +123,26 @@ export function validateSchemas(schema: SchemaSource, options: ValidateSchemasOp
         } else {
           issues.push({ code: 'MP-VALID-006', entity, field, message: (e as Error).message });
         }
+        names.add(field);
         continue;
       }
       parsed[entity][field] = spec;
+      for (const [name, output] of expandDataFields({ [field]: spec })) {
+        if (output.kind !== 'crossRef' || !isInverseRef(output)) names.add(name);
+      }
+    }
+    outputs.set(entity, names);
+  }
 
-      const ref = crossRefOf(spec);
-      if (ref) {
-        const target = schema.tables[ref.entity];
+  for (const [entity, { amount, data }] of Object.entries(schema.tables)) {
+    const fieldOrder = Object.keys(data);
+    for (const [field, spec] of Object.entries(parsed[entity]!)) {
+      const { refs, unsupported } = inspect(spec);
+      for (const what of unsupported) {
+        issues.push({ code: 'MP-VALID-010', entity, field, message: `${what} inside a nested object or array can't be generated`, hint: 'move it to a field of its own' });
+      }
+      for (const ref of refs) {
+        const target = Object.hasOwn(schema.tables, ref.entity) ? schema.tables[ref.entity] : undefined;
         if (!target) {
           issues.push({ code: 'MP-DEP-001', entity, field, message: `Links to unknown table "${ref.entity}"` });
           continue;
@@ -128,9 +156,7 @@ export function validateSchemas(schema: SchemaSource, options: ValidateSchemasOp
           });
         }
         if (isInverseRef(ref)) {
-          const back = foreignKeysTo(parsed, ref.entity, entity);
-          // Only trust the count once the target's fields are parsed; if the target sorts later, recheck below.
-          const backCount = back.length || countForwardKeys(schema, ref.entity, entity, knownCustomTypes);
+          const backCount = foreignKeysTo(parsed[ref.entity]!, entity);
           if (backCount === 0) {
             issues.push({
               code: 'MP-DEP-003',
@@ -148,13 +174,13 @@ export function validateSchemas(schema: SchemaSource, options: ValidateSchemasOp
             });
           }
         }
-        for (const f of ref.fields ?? (ref.field ? [ref.field] : [])) {
-          if (target.data[f] === undefined) {
+        for (const f of ref.rename ? Object.values(ref.rename) : (ref.fields ?? (ref.field ? [ref.field] : []))) {
+          if (!outputs.get(ref.entity)!.has(f)) {
             issues.push({ code: 'MP-VALID-007', entity, field, message: `"${ref.entity}" has no field "${f}"` });
           }
         }
       }
-      if (spec.kind === 'slugify' && data[spec.field] === undefined) {
+      if (spec.kind === 'slugify' && !Object.hasOwn(data, spec.field)) {
         issues.push({ code: 'MP-VALID-008', entity, field, message: `Slug source "${spec.field}" is not a field of "${entity}"` });
       }
       // Conditional `when` fields must exist and be declared earlier (MP-SCHEMA-026/027).
@@ -176,20 +202,6 @@ export function validateSchemas(schema: SchemaSource, options: ValidateSchemasOp
   }
 
   return issues;
-}
-
-/** Parses `source`'s forward FKs to `target` without a full parsed map (used when the target is validated after the source). */
-function countForwardKeys(schema: SchemaSource, source: string, target: string, knownCustomTypes: readonly string[]): number {
-  let count = 0;
-  for (const dsl of Object.values(schema.tables[source]?.data ?? {})) {
-    try {
-      const spec = parseFieldValue(dsl, { knownCustomTypes });
-      if (spec.kind === 'crossRef' && spec.entity === target && !isInverseRef(spec)) count++;
-    } catch {
-      // ignore unparseable siblings here; they surface as their own issue
-    }
-  }
-  return count;
 }
 
 function firstEntity(schema: SchemaSource): string {

@@ -1,3 +1,4 @@
+import type { FieldSource } from './schemaOps.js';
 import type { FieldSpec } from './types.js';
 
 /**
@@ -21,6 +22,18 @@ export function isValidEntityName(name: string): boolean {
  */
 export function relationTarget(dsl: string): string | undefined {
   return /^data\.([A-Za-z_]\w*)/.exec(dsl)?.[1];
+}
+
+/**
+ * The raw schema value a {@link FieldSpec} was parsed from: the inverse of
+ * `parseFieldValue`, covering the object forms `stringifyFieldType` can't.
+ */
+export function fieldSource(spec: FieldSpec): FieldSource {
+  const branch = (b: FieldSpec): unknown => (b.kind === 'literal' ? b.value : fieldSource(b));
+  if (spec.kind === 'object') return Object.fromEntries(Object.entries(spec.fields).map(([k, v]) => [k, fieldSource(v)]));
+  if (spec.kind === 'conditional') return { when: spec.when, then: branch(spec.then), else: branch(spec.else) };
+  if (spec.kind === 'crossRef' && spec.rename) return { kind: 'ref', entity: spec.entity, fields: spec.rename };
+  return stringifyFieldType(spec);
 }
 
 /**

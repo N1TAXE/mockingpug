@@ -70,6 +70,53 @@ describe('validateSchemas (R3)', () => {
     expect(validateSchemas(s).some((i) => i.code === 'MP-VALID-007')).toBe(true);
   });
 
+  it('checks refs with renamed outputs, inside conditionals and on multi-pick outputs', () => {
+    const s: SchemaSource = {
+      tables: {
+        users: { amount: 1, data: { id: 'uuid', name: 'lorem' } },
+        orders: {
+          amount: 1,
+          data: {
+            info: { kind: 'ref', entity: 'users', fields: { user_name: 'nmae' } },
+            who: 'data.users.[id,name]',
+            maybe: { when: { name: 'x' }, then: 'data.users.nope', else: null },
+          },
+        },
+        logs: { amount: 1, data: { ok: 'data.orders.name', bad: 'data.orders.who' } },
+      },
+    };
+    const issues = validateSchemas(s).filter((i) => i.code === 'MP-VALID-007');
+    expect(issues.map((i) => `${i.entity}.${i.field}`)).toEqual(['orders.info', 'orders.maybe', 'logs.bad']);
+  });
+
+  it('flags what the generator cannot produce inside a nested object', () => {
+    const s: SchemaSource = {
+      tables: {
+        users: { amount: 1, data: { id: 'uuid' } },
+        orders: { amount: 1, data: { tags: 'array[data.users.id].2', meta: { deep: { userId: 'data.users.id' }, slug: 'slugify[tags,-]' } } },
+      },
+    };
+    expect(validateSchemas(s).map((i) => [i.code, i.field])).toEqual([
+      ['MP-VALID-010', 'meta'],
+      ['MP-VALID-010', 'meta'],
+    ]);
+  });
+
+  it('a multi-pick next to a plain foreign key does not make the reverse list ambiguous', () => {
+    const s: SchemaSource = {
+      tables: {
+        product: { amount: 1, data: { id: 'uuid', name: 'lorem', items: 'data.item' } },
+        item: { amount: 1, data: { productId: 'data.product.id', info: { kind: 'ref', entity: 'product', fields: { title: 'name' } } } },
+      },
+    };
+    expect(validateSchemas(s)).toEqual([]);
+  });
+
+  it.each(['data.constructor.id', 'data.toString', 'data.users.constructor'])('%s is an issue, not a crash', (dsl) => {
+    const s: SchemaSource = { tables: { users: { amount: 1, data: { id: 'uuid' } }, a: { amount: 1, data: { x: dsl } } } };
+    expect(validateSchemas(s)).toHaveLength(1);
+  });
+
   it('detects a foreign-key cycle', () => {
     const s: SchemaSource = {
       tables: {

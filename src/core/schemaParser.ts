@@ -40,8 +40,8 @@ export function parseEntitySchema(
     literal?: unknown;
   };
 
-  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) {
-    throw new SchemaError('MP-SCHEMA-007', `"amount" must be a non-negative number in schema file for "${entityName}"`, {
+  if (typeof amount !== 'number' || !Number.isInteger(amount) || amount < 0) {
+    throw new SchemaError('MP-SCHEMA-007', `"amount" must be a non-negative whole number in schema file for "${entityName}"`, {
       location: { file, path: 'amount' },
     });
   }

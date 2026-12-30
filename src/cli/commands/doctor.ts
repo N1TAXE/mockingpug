@@ -2,7 +2,6 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   expandDataFields,
-  stringifyFieldType,
   topologicalOrder,
   validateEntitiesExist,
   validateRoutes,
@@ -12,13 +11,15 @@ import {
   type CustomDictionaryEntry,
   type EntitySchema,
   type FieldSpec,
+  type SchemaIssue,
   type SchemaSource,
 } from '../../core/index.js';
 import { MockingpugError } from '../../core/index.js';
+import { fieldSource } from '../../core/schemaDsl.js';
 import { findOrphanEntities, FileStoreAdapter } from '../../store/index.js';
 import { isStoredField, toSchemaMap } from '../../generator/index.js';
 import { loadConfig, type LimitsConfig } from '../mockConfig.js';
-import { loadProject } from '../schemaLoader.js';
+import { loadProject, type LoadedProject } from '../schemaLoader.js';
 import { asCommandFailure, fail, ok, type CommandResult } from '../commandResult.js';
 
 export interface DoctorOptions {
@@ -270,13 +271,24 @@ async function findProdSafetyProblems(buildDir: string): Promise<string[]> {
   return [...problems];
 }
 
+/** Every schema issue via `validateSchemas`, the same function cloud uses. */
+function schemaIssues(project: LoadedProject): SchemaIssue[] {
+  const source: SchemaSource = { tables: {} };
+  for (const [name, entity] of Object.entries(project.entities)) {
+    const data = Object.fromEntries(Object.entries(entity.data).map(([field, spec]) => [field, fieldSource(spec)]));
+    source.tables[name] = { amount: entity.amount, data, fixtures: entity.fixtures, literal: entity.literal };
+  }
+  return validateSchemas(source, { knownCustomTypes: Object.keys(project.customDictionaries) });
+}
+
 /**
- * `doctor --json`: collect every schema issue via `validateSchemas` (the same
- * function cloud uses) and print them as JSON. Reconstructs the DSL-string
- * schema from the loaded project; conditional/literal object-form fields have
- * no string DSL and are skipped from re-validation (they parsed fine already;
- * full object-form validation is R13).
+ * Rules of the cloud editor, not of the generator: a `blog-post` table or a
+ * table with only `literal` rows works locally. `--json` reports them (cloud
+ * parity), the plain `doctor` doesn't.
  */
+const CLOUD_ONLY_ISSUES = new Set(['MP-VALID-001', 'MP-VALID-004', 'MP-VALID-005']);
+
+/** `doctor --json`: print every issue as JSON. */
 async function doctorJson(projectDir: string, mockDir: string, assertProdSafe: string | undefined): Promise<CommandResult> {
   let project;
   try {
@@ -290,20 +302,7 @@ async function doctorJson(projectDir: string, mockDir: string, assertProdSafe: s
     return { ok: false, messages: [], warnings: [] };
   }
 
-  const source: SchemaSource = { tables: {} };
-  for (const [name, entity] of Object.entries(project.entities)) {
-    const data: Record<string, string> = {};
-    for (const [field, spec] of Object.entries(entity.data)) {
-      try {
-        data[field] = stringifyFieldType(spec);
-      } catch {
-        /* conditional/literal object-form field: no string DSL, skip (R13) */
-      }
-    }
-    source.tables[name] = { amount: entity.amount, data, fixtures: entity.fixtures, literal: entity.literal };
-  }
-
-  const issues = validateSchemas(source, { knownCustomTypes: Object.keys(project.customDictionaries) });
+  const issues = schemaIssues(project);
   const routeIssues = validateRoutes(project.routes, project.entities).map((i) => ({ code: i.code, entity: '', route: i.route, message: i.message }));
   const prodIssues = assertProdSafe === undefined
     ? []
@@ -341,6 +340,16 @@ export async function doctor(projectDir: string, options: DoctorOptions = {}): P
     topologicalOrder(fieldsByEntity);
   } catch (error) {
     return asCommandFailure(error);
+  }
+
+  // What `generate` or a request would trip over later: refs to missing fields,
+  // relations where none can be generated, reverse lists with no way back.
+  const issues = schemaIssues(project).filter((issue) => !CLOUD_ONLY_ISSUES.has(issue.code));
+  if (issues.length > 0) {
+    return fail(
+      [`${issues.length} schema problem(s)`],
+      issues.map(({ code, entity, field, message, hint }) => `[${code}] ${entity}${field ? `.${field}` : ''}: ${message}${hint ? ` (${hint})` : ''}`),
+    );
   }
 
   // Endpoint definitions must line up with the tables they read (R5 §9).

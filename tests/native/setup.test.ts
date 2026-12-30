@@ -12,7 +12,10 @@ let server: ReturnType<typeof setupNativeMocks> | undefined;
 afterEach(() => server?.close());
 
 describe('mockingpug/native', () => {
-  it('setupNativeMocks serves generated data over fetch (msw/native)', async () => {
+  it.each([
+    ['a relative baseUrl', '/api', 'http://localhost:3000/api'],
+    ['the absolute one the React Native guide asks for', 'http://backend.test/v1', 'http://backend.test/v1'],
+  ])('setupNativeMocks serves generated data over fetch with %s', async (_name, baseUrl, origin) => {
     const schemas: SchemaBundle = {
       user: { name: 'user', file: 'x', amount: 3, data: { id: { kind: 'number', mode: 'increment' }, name: { kind: 'username', style: 'FS' } } },
     };
@@ -20,8 +23,8 @@ describe('mockingpug/native', () => {
     await generateAll(schemas, store, { seed: 'native' });
     const ctx: QueryContext = { schemas, store, pagination: DEFAULT_CONFIG.pagination, seed: 'native' };
 
-    server = setupNativeMocks(ctx, '/api');
-    const res = await fetch('http://localhost:3000/api/user');
+    server = setupNativeMocks(ctx, baseUrl);
+    const res = await fetch(`${origin}/user`);
     expect(res.status).toBe(200);
     const body = (await res.json()) as { data: unknown[]; meta: { total: number } };
     expect(body.meta.total).toBe(3);

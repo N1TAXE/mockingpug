@@ -66,7 +66,7 @@ function collectRefs(schemas: SchemaMap): FieldRef[] {
 export function validateEntitiesExist(schemas: SchemaMap): void {
   const knownEntities = Object.keys(schemas);
   for (const ref of collectRefs(schemas)) {
-    if (!(ref.targetEntity in schemas)) {
+    if (!Object.hasOwn(schemas, ref.targetEntity)) {
       const suggestion = closestMatch(ref.targetEntity, knownEntities);
       const targetSuffix = ref.targetField
         ? `.${ref.targetField}`
