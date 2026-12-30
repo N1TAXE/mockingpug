@@ -129,7 +129,7 @@ jobs:
         if: matrix.manager == 'yarn'
         working-directory: /tmp/consumer
         run: |
-          yarn add "file:$TARBALL"
+          yarn add "mockingpug@file:$TARBALL"
           yarn exec mpug doctor --strict
           yarn exec mpug generate
           yarn exec mpug types
@@ -147,19 +147,20 @@ jobs:
           test -f .mockingpug/db/user.json
           test -f .mockingpug/types/index.d.ts
 
-      # Deno's `npm:` specifier resolves against the real npm registry, not
-      # a local tarball, so it can't verify an unpublished build the same
-      # way as the other four. Instead: let Deno manage a node_modules dir
-      # from a `file:` dependency in package.json (Deno's documented path
-      # for npm-compatible local packages), then run the bin the same way.
-      - name: deno — install tarball via package.json + doctor/generate/types
+      # Deno ignores a `file:` tarball dependency and silently takes the
+      # published version from the registry instead. `links` is its way to use
+      # a local npm package; `cmp` proves that the build under test is what runs.
+      # Deno loads a .js config as ESM unless package.json says "commonjs".
+      - name: deno — link unpacked tarball + doctor/generate/types
         if: matrix.manager == 'deno'
         working-directory: /tmp/consumer
         run: |
-          cat > package.json <<EOF
-          { "name": "mockingpug-cli-smoke-test", "version": "0.0.0", "private": true, "dependencies": { "mockingpug": "file:$TARBALL" } }
-          EOF
+          mkdir pkg && tar -xzf "$TARBALL" -C pkg --strip-components=1
+          echo '{ "links": ["./pkg"] }' > deno.json
+          echo '{ "private": true, "dependencies": { "mockingpug": "*" } }' > package.json
+          echo "export default { dir: 'mock', seed: 'ci-smoke-test' };" > mock.config.js
           deno install --allow-scripts --node-modules-dir=auto
+          cmp pkg/dist/cli/bin.js node_modules/mockingpug/dist/cli/bin.js
           deno run -A npm:mockingpug doctor --strict
           deno run -A npm:mockingpug generate
           deno run -A npm:mockingpug types
@@ -182,7 +183,8 @@ jobs:
       - name: verify every subpath export resolves
         working-directory: /tmp/consumer
         run: |
-          node --input-type=module -e "
+          # Yarn's default Plug'n'Play has no node_modules: only `yarn node` can resolve.
+          ${{ matrix.manager == 'yarn' && 'yarn node' || 'node' }} --input-type=module -e "
           import { existsSync, readFileSync } from 'node:fs';
           const pkg = JSON.parse(readFileSync(process.env.GITHUB_WORKSPACE + '/package.json', 'utf-8'));
           for (const key of Object.keys(pkg.exports)) {
